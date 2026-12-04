@@ -168,6 +168,8 @@ export interface Task {
   priority: 'Low' | 'Normal' | 'High' | 'Urgent'
   dueDate: string
   type: 'Sorting' | 'Editing' | 'Data Copy' | 'Delivery' | 'General'
+  /** For editing tasks created in the pipeline: the edit type (e.g. "Photo Editing"). */
+  editType?: string
   status: 'Pending' | 'In Progress' | 'Completed'
 }
 

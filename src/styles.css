@@ -229,3 +229,258 @@ button{cursor:pointer} a{color:inherit;text-decoration:none}
   .calendar-grid{width:100%;max-width:100%}
   .cal-cell, .cal-head{min-width:0;overflow:hidden}
 }
+
+/* ── Shoot Details: responsive header, actions and accordion timeline ─────── */
+
+/* Desktop defaults (same look as before the inline styles became classes). */
+.details-delete{margin-left:auto}
+.cal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.topbar-brand{display:none}
+
+/* Mobile top bar: logo + workspace label beside the hamburger. */
+@media(max-width:760px){
+  .topbar-brand{display:flex;flex-direction:column;justify-content:center;gap:2px;margin:0 auto 0 10px;min-width:0}
+  .topbar-logo{height:22px;width:auto;display:block;max-width:120px;object-fit:contain}
+  .topbar-brand span{font-size:9px;line-height:1;color:var(--muted);letter-spacing:.02em;white-space:nowrap}
+  .topbar-title{display:none}
+
+  /* Shoot info: back + title on one row, Delete full width, calendar buttons side by side. */
+  .details-head{flex-wrap:wrap}
+  .details-title{flex:1;min-width:0}
+  .details-delete{width:100%;margin-left:0}
+  .cal-actions{flex-wrap:nowrap}
+  .cal-actions .btn{flex:1 1 0;min-width:0;padding:0 8px;font-size:11px;white-space:nowrap;gap:5px}
+}
+
+/* Vertical accordion timeline (rendered by WorkflowTimeline at <= 900px). */
+.wf-acc{overflow-x:hidden}
+.wf-acc-list{display:flex;flex-direction:column}
+.wf-acc-item{position:relative;display:flex;align-items:flex-start;gap:8px;padding-bottom:6px;scroll-margin-top:64px}
+/* Connecting vertical line, behind the circles. */
+.wf-acc-item::before{content:'';position:absolute;left:9px;top:0;bottom:0;width:2px;background:#ddd3cf}
+.wf-acc-item:first-child::before{top:18px}
+.wf-acc-item:last-child::before{bottom:auto;height:18px}
+
+/* Status circle: filled brown + check = done, outlined = active, neutral = pending/locked. */
+.wf-acc-dot{position:relative;z-index:1;flex:none;width:20px;height:20px;margin-top:8px;border-radius:50%;display:grid;place-items:center;background:#fff;border:1.5px solid #cfc7c3;color:#8b8480;font-size:9px;font-weight:600}
+.wf-acc-item.done .wf-acc-dot{background:var(--primary);border-color:var(--primary);color:#fff}
+.wf-acc-item.current .wf-acc-dot{border:2px solid var(--primary);color:var(--primary);box-shadow:0 0 0 4px #eee8e5}
+
+.wf-acc-body{flex:1;min-width:0}
+.wf-acc-head{width:100%;min-height:36px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border:0;border-radius:9px;background:#f4efec;color:#3e3735;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
+.wf-acc-item.open .wf-acc-head{background:#ece3df}
+.wf-acc-item.current .wf-acc-head{color:var(--primary)}
+.wf-acc-item.locked .wf-acc-head{opacity:.55;cursor:not-allowed}
+.wf-acc-chevron{font-size:12px;color:#8a8380;transition:transform .15s}
+.wf-acc-item.open .wf-acc-chevron{transform:rotate(180deg)}
+
+/* Expanded form directly under its header. */
+.wf-acc-panel{margin-top:5px;background:#fff;border:1px solid var(--border);border-radius:9px;padding:8px;min-width:0;overflow-wrap:anywhere}
+.wf-acc-panel .stage-form-header{flex-wrap:wrap;gap:5px;margin-bottom:6px}
+.wf-acc-panel .stage-form-header h4{font-size:11px;margin:0}
+.wf-acc-footer{display:flex;justify-content:flex-end;margin-top:8px}
+
+/* Small, compact controls inside the accordion: 30px tall, 11-12px text, tight spacing. */
+.wf-acc-panel{font-size:11px}
+.wf-acc-panel input:not([type=checkbox]):not([type=radio]),
+.wf-acc-panel select{height:30px;min-height:30px;font-size:12px;padding:0 8px;max-width:100%}
+.wf-acc-panel textarea{font-size:12px;padding:6px 8px;min-height:0;max-width:100%}
+.wf-acc-panel .ss-trigger{height:30px !important;font-size:12px !important;padding:0 8px !important}
+/* Checkboxes: same small size as desktop (13px). */
+.wf-acc-panel input[type=checkbox]{width:13px;height:13px}
+.wf-acc-panel .btn{height:30px;min-height:30px;font-size:11px;padding:0 10px;gap:5px}
+.wf-acc-panel .btn-sm{height:26px;min-height:26px}
+.wf-acc-panel .btn svg{width:12px;height:12px}
+/* Labels and section headings. */
+.wf-acc-panel .field{margin-bottom:6px}
+.wf-acc-panel .field>span{font-size:10px;margin-bottom:3px}
+.wf-acc-panel .form-grid{gap:0 6px}
+.wf-acc-panel .form-grid .field{margin-bottom:6px}
+.wf-acc-panel .modal-actions{margin-top:6px;gap:6px}
+.wf-acc-panel .stage-form-input > div > span{font-size:10px !important;margin-bottom:5px !important}
+.wf-acc-panel .submitted-badge{font-size:9px}
+/* Search bars inside stage forms (crew, equipment, SD cards, drives). */
+.wf-acc-panel .search-box{height:32px;padding:0 10px;gap:6px;border-radius:8px}
+.wf-acc-panel .search-box input{font-size:12px;height:auto;min-height:0;padding:0}
+.wf-acc-panel .search-box svg{width:14px;height:14px}
+/* Checklists (crew / equipment / SD cards / returned gear). */
+.wf-acc-panel .crew-check-list{gap:2px;padding:6px;max-height:170px}
+.wf-acc-panel .crew-check-item{gap:7px;padding:3px}
+.wf-acc-panel .crew-check-item strong{font-size:11px}
+.wf-acc-panel .crew-check-item small{font-size:9px;margin-top:1px}
+/* Small "Assign to" / role dropdowns inside checklist rows stay small. */
+.wf-acc-panel .crew-check-item select,
+.wf-acc-panel .data-copy-card-row select{height:26px;min-height:26px;font-size:11px;padding:0 6px}
+.wf-acc-panel .crew-chip{font-size:9px;padding:3px 8px}
+/* Read-only view values. */
+.wf-acc-panel .view-field span{font-size:9px}
+.wf-acc-panel .view-field strong{font-size:11px}
+.wf-acc-panel .modal-actions{flex-wrap:wrap}
+/* Rows that sit in one line on desktop wrap instead of forcing sideways scroll. */
+.wf-acc-panel .crew-check-item,
+.wf-acc-panel .sorting-type-row,
+.wf-acc-panel .data-copy-card-row{flex-wrap:wrap}
+.wf-acc-panel .sorting-drive-select{flex:1 1 130px;min-width:0}
+
+/* Two fields per row on normal phones (like the mockup); one column only on very
+   small screens. The explicit two-column rule also beats any global mobile rule
+   that collapses .form-grid to one column. */
+.wf-acc-panel .form-grid,
+.wf-acc-panel .form-grid.three{grid-template-columns:1fr 1fr}
+@media(max-width:359px){
+  .wf-acc-panel .form-grid,
+  .wf-acc-panel .form-grid.three{grid-template-columns:1fr}
+}
+
+/* Smaller search bars, filters and form text on phones, app-wide. */
+@media(max-width:760px){
+  .search-box{height:36px;padding:0 10px;gap:7px;border-radius:9px}
+  .search-box input{font-size:12px}
+  .search-box svg{width:15px;height:15px}
+  .toolbar .select{height:36px !important;font-size:11px !important;border-radius:9px !important}
+  .activity-searchbar{height:38px}
+  .activity-searchbar input{font-size:12px}
+  .modal .field>span{font-size:10px}
+  .modal input:not([type=checkbox]):not([type=radio]),
+  .modal select{height:32px;font-size:12px}
+  .modal textarea{font-size:12px}
+  .modal .ss-trigger{height:32px !important;font-size:12px !important}
+  .crew-check-item input[type=checkbox]{width:13px;height:13px}
+}
+
+/* ── Team list: cards on phones, table on desktop ──────────────────────── */
+.team-cards{display:none}
+@media(max-width:760px){
+  .inv-table-team{display:none}
+  /* Full-width Add Member button and status filter on phones. */
+  .page-header .btn-full-mobile{width:100%}
+  .team-cards{display:flex;flex-direction:column;gap:8px}
+  .team-card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px 12px;box-shadow:0 1px 2px rgba(36,25,22,.03)}
+  .team-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+  .team-card-who{min-width:0}
+  .team-card-who strong{display:block;font-size:13px;font-weight:700;color:#3c3634}
+  .team-card-who span{display:block;font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .team-card-more{flex:none;width:28px;height:24px;border:0;background:none;color:#5f5855;display:grid;place-items:center;border-radius:6px;cursor:pointer}
+  .team-card-more:hover{background:#f5f2f0}
+  .team-card-bottom{display:flex;align-items:center;gap:8px;margin-top:8px}
+  .team-card-stats{flex:1;display:grid;grid-template-columns:repeat(3,1fr);min-width:0}
+  .team-card-stats>div{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:0 8px;min-width:0}
+  .team-card-stats>div:first-child{padding-left:0}
+  .team-card-stats>div+div{border-left:1px solid var(--border)}
+  .team-card-stats small{font-size:9px;color:var(--muted)}
+  .team-card-stats span{font-size:12px;color:#3c3634;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .team-card-bottom .delete-btn{flex:none;width:30px;height:30px}
+}
+
+/* ── Shoots list: cards on phones, table on desktop ────────────────────── */
+.shoot-cards{display:none}
+@media(max-width:760px){
+  /* Header keeps "New Shoot" on the right of the title (beats the 430px column rule). */
+  .page-header:has(.ph-inline){flex-direction:row;align-items:flex-start;justify-content:space-between}
+  .page-header .ph-inline{width:auto;flex:none;white-space:nowrap}
+  .page-header:has(.ph-inline) p{font-size:11px}
+
+  /* Search full width; stage select + Filters side by side underneath. */
+  .shoots-toolbar .select,
+  .shoots-toolbar .btn{flex:1 1 0;min-width:0;height:36px}
+
+  .shoots-table{display:none}
+  .shoot-cards{display:flex;flex-direction:column;gap:8px}
+  .shoot-card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:10px 12px;box-shadow:0 1px 2px rgba(36,25,22,.03);min-width:0}
+  .shoot-card-name{display:block;font-size:13px;font-weight:700;color:#3c3634;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .shoot-card-name:hover{color:var(--primary)}
+  .shoot-card-row{display:flex;align-items:center;gap:8px;margin-top:6px;min-width:0;flex-wrap:wrap}
+  .shoot-card-meta{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#5f5855;white-space:nowrap}
+  .shoot-card-meta svg{color:#8a8380;flex:none}
+  .shoot-card-sep{width:1px;height:14px;background:var(--border)}
+  .shoot-card-bottom{margin-top:8px}
+  .shoot-card-badges{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+  .shoot-card-status{font-size:10px;color:#5f5855;border:1px solid var(--border);border-radius:6px;padding:3px 8px;white-space:nowrap;background:#fff}
+  .shoot-card-badges .delete-btn{width:28px;height:28px}
+}
+
+/* ── Activity export buttons: small and on one line ──────────────────── */
+.export-actions{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:760px){
+  .page-header .export-actions{display:flex;flex-wrap:nowrap;gap:6px;width:auto}
+  .page-header .export-actions .btn{width:auto;flex:none;height:30px;padding:0 10px;font-size:11px;gap:5px;white-space:nowrap}
+  .page-header .export-actions .btn svg{width:13px;height:13px}
+}
+
+/* ── SD cards / hard drives / tasks: mobile card extras ───────────────── */
+@media(max-width:760px){
+  .team-card .res-card-name{display:block;font-size:13px;font-weight:700;color:#3c3634;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .team-card .res-card-name:hover{color:var(--primary)}
+  .team-card-top>.badge{flex:none}
+  .res-card-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid #f0edeb}
+  .res-card-actions .icon-btn{width:30px;height:30px}
+  .res-card-btn{height:30px;padding:0 12px;font-size:11px}
+  .res-card-status{margin-right:auto}
+  .res-card-actions button.res-card-status{padding:0 6px;border-color:transparent;background:none}
+
+  /* Tasks filter bar: search full width, filters share the row below. */
+  .tasks-toolbar>*:not(.search-box){flex:1 1 140px;min-width:0}
+  .tasks-toolbar>div:not(.search-box){width:auto !important}
+  .tasks-toolbar .select{height:36px !important}
+}
+
+/* ── Stat cards (Tasks, SD cards, hard drives, equipment): all four on one
+      line on tablets and phones ─────────────────────────────────────────── */
+@media(max-width:900px){
+  .stats-one-line{grid-template-columns:repeat(4,1fr);gap:6px}
+  .stats-one-line .inv-stat{flex-direction:column;align-items:flex-start;gap:4px;padding:8px;min-width:0}
+  .stats-one-line .inv-stat-icon{width:22px;height:22px;border-radius:6px}
+  .stats-one-line .inv-stat-icon svg{width:12px;height:12px}
+  .stats-one-line .inv-stat span{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .stats-one-line .inv-stat strong{font-size:15px;margin-top:0}
+}
+
+/* Equipment cards: Type + Holder (holder can be long, e.g. "Name · Shoot: X"). */
+@media(max-width:760px){
+  .team-card-stats.two{grid-template-columns:1fr 2fr}
+  .res-card-actions{flex-wrap:wrap}
+}
+
+/* Whole hard drive card is tappable on phones. */
+@media(max-width:760px){
+  .team-card-link{cursor:pointer;transition:border-color .15s,background .15s}
+  .team-card-link:hover,.team-card-link:active{border-color:#cdbfba;background:#fdfbfa}
+  .team-card-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+}
+
+/* Mobile top bar: logo only (no label) on a solid white bar. */
+@media(max-width:760px){
+  .topbar{background:#fff;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .topbar-brand{flex-direction:row;align-items:center}
+  .topbar-logo{height:28px;max-width:140px}
+}
+
+/* Dashboard on phones: the 4 kept stat cards (Upcoming, Data Copy, Sorting,
+   Editing) sit small, side by side on one line. */
+@media(max-width:760px){
+  .stats-grid{grid-template-columns:repeat(4,1fr);gap:6px}
+  .stats-grid .stat-card{flex-direction:column;align-items:flex-start;gap:4px;padding:8px;min-width:0}
+  .stats-grid .stat-icon{width:22px;height:22px;border-radius:6px}
+  .stats-grid .stat-icon svg{width:12px;height:12px}
+  .stats-grid .stat-card>div:last-child{min-width:0;width:100%}
+  .stats-grid .stat-card span{font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stats-grid .stat-card strong{font-size:15px;margin-top:1px}
+  .stats-grid .stat-card small{display:none}
+}
+
+/* Sorting From/To drives are now searchable dropdowns: the wrapper is just a
+   flexible slot; the dropdown inside keeps the old compact 30px look. */
+div.sorting-drive-select{height:auto;padding:0;border:0;background:none}
+div.sorting-drive-select .ss-trigger{height:30px !important;font-size:11px !important;padding:0 8px !important;border-radius:6px !important}
+
+/* Whole shoot card is tappable on phones. */
+@media(max-width:760px){
+  .shoot-card-link{cursor:pointer;transition:border-color .15s,background .15s}
+  .shoot-card-link:hover,.shoot-card-link:active{border-color:#cdbfba;background:#fdfbfa}
+  .shoot-card-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+}
+
+/* Mobile top bar: nudge the brand logo down. */
+@media(max-width:760px){
+  .topbar-brand{padding-top:11px}
+}

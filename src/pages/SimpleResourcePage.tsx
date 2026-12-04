@@ -1,6 +1,6 @@
-import { AlertCircle, CheckCircle2, Clock, Eye, Package, Pencil, Plus, ShieldOff, Trash2 } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Clock, Eye, MoreHorizontal, Package, Pencil, Plus, ShieldOff, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { activityApi, crewApi, equipmentApi, hardDrivesApi, sdCardsApi, shootsApi, usersApi, type Equipment, type RegisteredUser } from '../api'
 import { useAuth, useCanDo, useCanWrite } from '../auth'
 import { AppLayout, Badge, FormField, Modal, PageHeader, Pagination, SearchFilter, statusTone, usePagination } from '../components'
@@ -277,7 +277,7 @@ function AddHardDriveModal({ open, onClose, onAdd }: {
         </FormField>
         <FormField label="Capacity (TB)">
           <select value={form.capacity} onChange={set('capacity')}>
-            {['1','2','4','6','8','10','12','16'].map(c =>
+            {HD_CAPACITIES.map(c =>
               <option key={c}>{c}</option>
             )}
           </select>
@@ -379,6 +379,8 @@ const EQUIP_STATUSES = ['Available','In Use','Under Repair','Retired']
 const EQUIP_TYPES = ['Camera','Lense','Gimbal','Drone','Light','Mic','Battery','Charger','Stand','Tripod','Monopod','TE Standee','Card','Hard Drive','Bag','Accessories','Gadget','Other']
 const SD_CAPACITIES = ['32 GB','64 GB','128 GB','256 GB','512 GB','1 TB']
 const HD_BRANDS = ['Samsung','WD','Seagate','LaCie','SanDisk','Toshiba']
+// Hard drive capacity options, in TB.
+const HD_CAPACITIES = ['1','2','4','5','6','8','10','12','14','16','20']
 
 function EditResourceModal({ kind, item, onClose, onSave }: {
   kind: 'sd' | 'hard' | 'equipment'
@@ -698,6 +700,7 @@ export function SimpleResourcePage({
   const isSuperAdmin = user?.role === 'admin'
   const canAddMember = useCanDo('add_member')
   const canWrite = useCanWrite()
+  const navigate = useNavigate()
 
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -715,6 +718,9 @@ export function SimpleResourcePage({
   const [shootsByMember, setShootsByMember] = useState<Record<string, MemberShoot[]>>({})
   // For the Equipment list: which shoot currently uses each equipment (by name).
   const [shootByEquipment, setShootByEquipment] = useState<Record<string, string>>({})
+  // For the Hard Drive list: which shoots (name + client) used each drive, so the
+  // search box can find a drive by shoot or client name.
+  const [shootsByDrive, setShootsByDrive] = useState<Record<string, { name: string; client: string }[]>>({})
 
   // Fetch data when the page mounts or kind changes
   useEffect(() => {
@@ -755,6 +761,29 @@ export function SimpleResourcePage({
         .catch(() => setShootsByMember({}))
     }
 
+    // Hard drives: map each drive to the shoots that stored data on it (the
+    // Data Copy destination, plus any Sorting from/to drives).
+    if (kind === 'hard') {
+      shootsApi.list()
+        .then(shoots => {
+          const map: Record<string, { name: string; client: string }[]> = {}
+          const add = (driveId: string | undefined, name: string, client: string) => {
+            if (!driveId) return
+            ;(map[driveId] ??= []).push({ name, client })
+          }
+          for (const sh of shoots) {
+            add(sh.stageFormData?.['Data Copy']?.driveId as string | undefined, sh.name, sh.client)
+            const rows = sh.stageFormData?.['Sorting']?.fileTypeRows as { sourceDriveId?: string; copyToDriveId?: string }[] | undefined
+            for (const r of rows ?? []) {
+              add(r.sourceDriveId, sh.name, sh.client)
+              add(r.copyToDriveId, sh.name, sh.client)
+            }
+          }
+          setShootsByDrive(map)
+        })
+        .catch(() => setShootsByDrive({}))
+    }
+
     // Equipment: derive which shoot currently uses each equipment (by name),
     // live from the shoots' Equipment Assign stage data. This is the source of
     // truth — an item is "in use" only if it's actually in some shoot.
@@ -763,6 +792,8 @@ export function SimpleResourcePage({
         .then(shoots => {
           const map: Record<string, string> = {}
           for (const sh of shoots) {
+            // Once a shoot is wrapped its gear is back, so it no longer holds it.
+            if (sh.workflow?.['Wrapped']?.status === 'completed') continue
             const list = (sh.stageFormData?.['Equipment Assign']?.equipmentList as { equipment: string }[] | undefined) ?? []
             for (const e of list) map[e.equipment] = sh.name
           }
@@ -774,7 +805,33 @@ export function SimpleResourcePage({
 
   // Build a uniform row model for the table.
   // code = short id/number, name, serial, category, status, holder (borrower/owner).
-  type Row = { id: string; code: string; name: string; serial: string; category: string; status: string; holder: string; borrowed?: boolean; borrowedBy?: string }
+  // No separate code column: `name` is the item's own name/number, and `category`
+  // (type, brand/size...) is shown under the name for devices.
+  type Row = {
+    id: string; name: string; serial: string; category: string; status: string; holder: string
+    borrowed?: boolean; borrowedBy?: string; inShoot?: string
+    /** SD cards + hard drives get their own Brand / Capacity columns. */
+    brand?: string; capacity?: string
+    /** Hard drives: shoots (name + client) whose data is on this drive. Used for search. */
+    shoots?: { name: string; client: string }[]
+  }
+
+  // Shoots whose data lives on a drive: the drive's own saved history plus the
+  // live shoots that chose it in Data Copy / Sorting (covers older copies too).
+  const shootInfosFor = (x: any): { name: string; client: string }[] => {
+    const seen = new Set<string>()
+    const out: { name: string; client: string }[] = []
+    const push = (name?: string, client?: string) => {
+      if (!name) return
+      const key = `${name}|${client ?? ''}`
+      if (seen.has(key)) return
+      seen.add(key)
+      out.push({ name, client: client ?? '' })
+    }
+    for (const s of (Array.isArray(x.shoots) ? x.shoots : [])) push(s.shootName, s.client)
+    for (const s of (shootsByDrive[x.id] ?? [])) push(s.name, s.client)
+    return out
+  }
   const rows: Row[] =
     kind === 'team'
       ? localMembers.filter(x => x.name?.trim()).map(x => {
@@ -782,17 +839,19 @@ export function SimpleResourcePage({
           // Status driven by actual shoot assignment: on a shoot = Assigned,
           // otherwise Available (On Leave is preserved from the record).
           const status = x.availability === 'On Leave' ? 'On Leave' : n > 0 ? 'Assigned' : 'Available'
-          return { id: x.id, code: '', name: x.name, serial: x.email, category: x.role, status, holder: `${n} shoot${n === 1 ? '' : 's'}` }
+          return { id: x.id, name: x.name, serial: x.email, category: x.role, status, holder: `${n} shoot${n === 1 ? '' : 's'}` }
         })
       : kind === 'sd'
         ? localSDCards.map((x: any) => {
             const borrowed = x.status === 'Borrowed' || !!x.borrowedBy
-            return { id: x.id, code: x.number, name: `${x.brand} ${x.capacity}`, serial: x.serial || '', category: x.capacity, status: x.status, holder: borrowed ? (x.borrowedBy || '') : (x.owner || ''), borrowed, borrowedBy: x.borrowedBy || '' }
+            return { id: x.id, name: x.number || `${x.brand} ${x.capacity}`, serial: x.serial || '', category: '', brand: x.brand || '', capacity: x.capacity || '', status: x.status, holder: borrowed ? (x.borrowedBy || '') : (x.owner || ''), borrowed, borrowedBy: x.borrowedBy || '' }
           })
         : kind === 'hard'
-          ? localDrives.map((x: any) => ({ id: x.id, code: x.name, name: `${x.brand} · ${x.capacity} TB`, serial: x.serial || '', category: `${x.capacity} TB`, status: x.status, holder: x.owner || x.location || '' }))
+          ? localDrives.map((x: any) => ({ id: x.id, name: x.name, serial: x.serial || '', category: '', brand: x.brand || '', capacity: x.capacity != null ? `${x.capacity} TB` : '', status: x.status, holder: x.owner || x.location || '', shoots: shootInfosFor(x) }))
           : localEquipment.map((x: any) => {
-              const inShoot = shootByEquipment[x.name]
+              // A manual "Make Available" overrides the shoot link until the item
+              // is assigned to a shoot again.
+              const inShoot = x.manuallyReleased ? '' : shootByEquipment[x.name]
               // An item is "borrowed" if its record says so OR it still carries a
               // borrowedBy — the Equipment Assign flow can overwrite `status` to
               // 'Assigned' while the item is physically borrowed, so check both.
@@ -802,11 +861,12 @@ export function SimpleResourcePage({
               const holder = borrowed
                 ? `${x.borrowedBy || 'Borrowed'}${inShoot ? ` · Shoot: ${inShoot}` : ''}`
                 : inShoot ? `Shoot: ${inShoot}` : (x.owner || '')
-              return { id: x.id, code: x.id?.slice(0, 8) ?? '', name: x.name, serial: '', category: x.type, status, holder, borrowed, borrowedBy: x.borrowedBy || '' }
+              return { id: x.id, name: x.name, serial: '', category: x.type, status, holder, borrowed, borrowedBy: x.borrowedBy || '', inShoot }
             })
 
   const filtered = rows.filter(r => {
-    const matchSearch = `${r.code} ${r.name} ${r.serial} ${r.category} ${r.holder}`.toLowerCase().includes(query.toLowerCase())
+    const shootText = (r.shoots ?? []).map(s => `${s.name} ${s.client}`).join(' ')
+    const matchSearch = `${r.name} ${r.brand ?? ''} ${r.capacity ?? ''} ${r.serial} ${r.category} ${r.holder} ${shootText}`.toLowerCase().includes(query.toLowerCase())
     const matchStatus = !statusFilter || r.status === statusFilter
     return matchSearch && matchStatus
   })
@@ -868,6 +928,32 @@ export function SimpleResourcePage({
   // Team: member whose shoot list is shown in a popup.
   const [memberShootsTarget, setMemberShootsTarget] = useState<{ name: string; shoots: MemberShoot[] } | null>(null)
 
+  // Equipment: manual "Make Available". `availableTarget` drives the warning
+  // modal; confirming overrides the shoot link (the shoot itself isn't edited).
+  const [availableTarget, setAvailableTarget] = useState<{ id: string; name: string; shoot: string } | null>(null)
+  const [releasing, setReleasing] = useState(false)
+
+  const confirmMakeAvailable = async () => {
+    if (!availableTarget) return
+    const { id, name } = availableTarget
+    setReleasing(true)
+    try {
+      const u: any = await equipmentApi.update(id, {
+        status: 'Available',
+        currentShootId: '',
+        currentShootName: '',
+        manuallyReleased: true,
+      } as any)
+      setLocalEquipment(p => p.map(x => x.id === id ? { ...x, ...u } : x))
+      activityApi.log(`Equipment ${u?.name ?? name} made available manually`).catch(() => {})
+      setAvailableTarget(null)
+    } catch (err: any) {
+      alert(`Failed to make available: ${err.message}`)
+    } finally {
+      setReleasing(false)
+    }
+  }
+
   const handleReturn = async (id: string) => {
     // Clear borrow fields and set back to Available.
     const patch: any = { status: 'Available', borrowedBy: '', pickupDate: '', returnDate: '', borrowNotes: '' }
@@ -892,7 +978,7 @@ export function SimpleResourcePage({
               <ShieldOff size={14} /><span>No Access</span>
             </div>
           ) : (
-            <button type="button" className="btn btn-primary" onClick={() => setAddModal(true)}>
+            <button type="button" className={kind === 'team' ? 'btn btn-primary btn-full-mobile' : 'btn btn-primary'} onClick={() => setAddModal(true)}>
               <Plus size={16} /> Add {addLabel}
             </button>
           )
@@ -908,7 +994,7 @@ export function SimpleResourcePage({
 
       {/* Summary stat cards (device kinds only) */}
       {kind !== 'team' && (
-        <div className="inv-stats">
+        <div className="inv-stats stats-one-line">
           {stats.map(s => (
             <div className="inv-stat" key={s.label}>
               <div className="inv-stat-icon" style={{ background: s.bg, color: s.tone }}>
@@ -925,7 +1011,16 @@ export function SimpleResourcePage({
 
       <section className="card">
         <div className="toolbar">
-          <SearchFilter value={query} onChange={setQuery} placeholder="Search by name, code, serial..." />
+          <SearchFilter
+            value={query}
+            onChange={setQuery}
+            placeholder={
+              kind === 'hard' ? 'Search by drive, brand, shoot name or client...'
+              : kind === 'sd' ? 'Search by name, brand or capacity...'
+              : kind === 'equipment' ? 'Search by name, type or holder...'
+              : 'Search by name, role or email...'
+            }
+          />
           <select
             className="select"
             value={statusFilter}
@@ -942,12 +1037,13 @@ export function SimpleResourcePage({
 
         {!loading && !error && (
           <div className="inv-table-wrap">
-            <table className="inv-table">
+            <table className="inv-table inv-table-team">
               <thead>
                 <tr>
-                  {kind !== 'team' && <th>Code</th>}
                   <th>Name</th>
-                  <th>Category</th>
+                  {(kind === 'sd' || kind === 'hard') && <><th>Brand</th><th>Capacity</th></>}
+                  {kind === 'equipment' && <th>Type</th>}
+                  {kind === 'team' && <th>Category</th>}
                   <th>Status</th>
                   <th>Holder</th>
                   {canWrite && <th className="inv-action-col">Action</th>}
@@ -956,7 +1052,6 @@ export function SimpleResourcePage({
               <tbody>
                 {pageItems.map(r => (
                   <tr key={r.id}>
-                    {kind !== 'team' && <td className="inv-code">{r.code || '—'}</td>}
                     <td>
                       {kind === 'team' ? (
                         <button
@@ -971,8 +1066,20 @@ export function SimpleResourcePage({
                         <Link to={kind === 'hard' ? `/hard-drives/${r.id}` : paths[kind]} className="inv-name">{r.name}</Link>
                       )}
                       {r.serial && <div className="inv-serial">SN: {r.serial}</div>}
+                      {/* Hard drives: when the search matches a shoot/client, show which one. */}
+                      {kind === 'hard' && query.trim() && (() => {
+                        const needle = query.trim().toLowerCase()
+                        const m = (r.shoots ?? []).find(s => `${s.name} ${s.client}`.toLowerCase().includes(needle))
+                        return m ? <div className="inv-serial">Shoot: {m.name}{m.client ? ` · ${m.client}` : ''}</div> : null
+                      })()}
                     </td>
-                    <td>{r.category || '—'}</td>
+                    {(kind === 'sd' || kind === 'hard') && (
+                      <>
+                        <td>{r.brand || '—'}</td>
+                        <td>{r.capacity || '—'}</td>
+                      </>
+                    )}
+                    {(kind === 'equipment' || kind === 'team') && <td>{r.category || '—'}</td>}
                     <td>
                       <Badge tone={statusTone(r.status)}>{r.status}</Badge>
                       {r.borrowed && r.status !== 'Borrowed' && (
@@ -989,6 +1096,21 @@ export function SimpleResourcePage({
                             <button type="button" className="icon-btn" title={`View details for ${r.name}`} onClick={() => setDetailsTarget(findRaw(r.id))}>
                               <Eye size={14} />
                             </button>
+                          )}
+                          {kind === 'equipment' && (
+                            <span style={{ width: 118, display: 'inline-flex', justifyContent: 'flex-end' }}>
+                              {r.status === 'Assigned' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ fontSize: 11, padding: '3px 10px' }}
+                                  title="Mark this item available even though it is on a shoot"
+                                  onClick={() => setAvailableTarget({ id: r.id, name: r.name, shoot: r.inShoot ?? '' })}
+                                >
+                                  Make Available
+                                </button>
+                              )}
+                            </span>
                           )}
                           {(kind === 'sd' || kind === 'equipment') && (
                             r.borrowed ? (
@@ -1014,13 +1136,182 @@ export function SimpleResourcePage({
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={(kind === 'team' ? 4 : 5) + (canWrite ? 1 : 0)} style={{ padding: '32px 0', textAlign: 'center', color: '#938b87', fontSize: 12 }}>
+                    <td colSpan={(kind === 'sd' || kind === 'hard' ? 5 : 4) + (canWrite ? 1 : 0)} style={{ padding: '32px 0', textAlign: 'center', color: '#938b87', fontSize: 12 }}>
                       No {addLabel.toLowerCase()}s found.
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
+
+            {/* SD cards / hard drives on phones: one card per item instead of the
+                wide table. Same rows, same actions (view, checkout/return, edit, delete). */}
+            {kind !== 'team' && (
+              <div className="team-cards">
+                {pageItems.map(r => {
+                  const needle = query.trim().toLowerCase()
+                  const shootMatch = kind === 'hard' && needle
+                    ? (r.shoots ?? []).find(s => `${s.name} ${s.client}`.toLowerCase().includes(needle))
+                    : undefined
+                  // Tapping anywhere on the card opens it: hard drives go to their
+                  // details page; SD cards and equipment open the View Details modal.
+                  const openCard = kind === 'hard'
+                    ? () => navigate(`/hard-drives/${r.id}`)
+                    : () => setDetailsTarget(findRaw(r.id))
+                  return (
+                    <div
+                      className="team-card team-card-link"
+                      key={r.id}
+                      onClick={openCard}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={e => { if (e.key === 'Enter') openCard() }}
+                    >
+                      <div className="team-card-top">
+                        <div className="team-card-who">
+                          <strong>{r.name}</strong>
+                          {r.serial && <span>SN: {r.serial}</span>}
+                          {shootMatch && <span>Shoot: {shootMatch.name}{shootMatch.client ? ` · ${shootMatch.client}` : ''}</span>}
+                        </div>
+                        <Badge tone={statusTone(r.status)}>{r.status}</Badge>
+                      </div>
+                      <div className="team-card-bottom">
+                        {kind === 'equipment' ? (
+                          <div className="team-card-stats two">
+                            <div>
+                              <small>Type</small>
+                              <span>{r.category || '—'}</span>
+                            </div>
+                            <div>
+                              <small>Holder</small>
+                              <span style={r.borrowed ? { color: '#c0392b', fontWeight: 600 } : undefined}>{r.holder || '—'}</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="team-card-stats">
+                            <div>
+                              <small>Brand</small>
+                              <span>{r.brand || '—'}</span>
+                            </div>
+                            <div>
+                              <small>Capacity</small>
+                              <span>{r.capacity || '—'}</span>
+                            </div>
+                            <div>
+                              <small>Holder</small>
+                              <span style={r.borrowed ? { color: '#c0392b', fontWeight: 600 } : undefined}>{r.holder || '—'}</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      {canWrite && (
+                        // Taps on these buttons must not also open the drive page.
+                        <div className="res-card-actions" onClick={e => e.stopPropagation()}>
+                          <button type="button" className="icon-btn" title={`View details for ${r.name}`} onClick={() => setDetailsTarget(findRaw(r.id))}>
+                            <Eye size={14} />
+                          </button>
+                          {kind === 'equipment' && r.status === 'Assigned' && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary res-card-btn"
+                              title="Mark this item available even though it is on a shoot"
+                              onClick={() => setAvailableTarget({ id: r.id, name: r.name, shoot: r.inShoot ?? '' })}
+                            >
+                              Make Available
+                            </button>
+                          )}
+                          {(kind === 'sd' || kind === 'equipment') && (
+                            r.borrowed ? (
+                              <button type="button" className="btn btn-secondary res-card-btn" onClick={() => handleReturn(r.id)}>Return</button>
+                            ) : (
+                              <button type="button" className="btn btn-secondary res-card-btn" onClick={() => setBorrowTarget(findRaw(r.id))}>Checkout</button>
+                            )
+                          )}
+                          <button type="button" className="icon-btn" title={`Edit ${r.name}`} onClick={() => setEditTarget(findRaw(r.id))}>
+                            <Pencil size={14} />
+                          </button>
+                          {isSuperAdmin && (
+                            <button type="button" className="icon-btn delete-btn" title={`Delete ${r.name}`} onClick={() => setDeleteTarget({ id: r.id, name: r.name })}>
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                {filtered.length === 0 && (
+                  <p style={{ padding: '24px 0', textAlign: 'center', color: '#938b87', fontSize: 12, margin: 0 }}>
+                    No {addLabel.toLowerCase()}s found.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Team on phones: one card per member instead of the wide table
+                (the table is hidden by CSS at mobile widths). Same rows, same actions. */}
+            {kind === 'team' && (
+              <div className="team-cards">
+                {pageItems.map(r => (
+                  <div
+                    className="team-card team-card-link"
+                    key={r.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setMemberShootsTarget({ name: r.name, shoots: shootsByMember[r.id] ?? [] })}
+                    onKeyDown={e => { if (e.key === 'Enter') setMemberShootsTarget({ name: r.name, shoots: shootsByMember[r.id] ?? [] }) }}
+                  >
+                    <div className="team-card-top">
+                      <div className="team-card-who">
+                        <strong>{r.name}</strong>
+                        {r.serial && <span>{r.serial}</span>}
+                      </div>
+                      <button
+                        type="button"
+                        className="team-card-more"
+                        title={`View ${r.name}'s shoots`}
+                        aria-label={`View ${r.name}'s shoots`}
+                        onClick={e => { e.stopPropagation(); setMemberShootsTarget({ name: r.name, shoots: shootsByMember[r.id] ?? [] }) }}
+                      >
+                        <MoreHorizontal size={16} />
+                      </button>
+                    </div>
+                    <div className="team-card-bottom">
+                      <div className="team-card-stats">
+                        <div>
+                          <small>Category</small>
+                          <span>{r.category || '—'}</span>
+                        </div>
+                        <div>
+                          <small>Status</small>
+                          <Badge tone={statusTone(r.status)}>{r.status}</Badge>
+                        </div>
+                        <div>
+                          <small>Holder</small>
+                          <span>{r.holder || '—'}</span>
+                        </div>
+                      </div>
+                      {canWrite && isSuperAdmin && (
+                        <button
+                          type="button"
+                          className="icon-btn delete-btn"
+                          title={`Delete ${r.name}`}
+                          onClick={e => { e.stopPropagation(); setDeleteTarget({ id: r.id, name: r.name }) }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {filtered.length === 0 && (
+                  <p style={{ padding: '24px 0', textAlign: 'center', color: '#938b87', fontSize: 12, margin: 0 }}>
+                    No members found.
+                  </p>
+                )}
+              </div>
+            )}
+
             <Pagination page={page} totalPages={totalPages} total={total} pageSize={pageSize} onPage={setPage} />
           </div>
         )}
@@ -1102,10 +1393,42 @@ export function SimpleResourcePage({
         <ViewDetailsModal
           kind={kind}
           item={detailsTarget}
-          currentShoot={kind === 'equipment' && detailsTarget ? shootByEquipment[detailsTarget.name] : undefined}
+          currentShoot={kind === 'equipment' && detailsTarget && !detailsTarget.manuallyReleased ? shootByEquipment[detailsTarget.name] : undefined}
           onClose={() => setDetailsTarget(null)}
         />
       )}
+
+      {/* Equipment: warn before manually freeing an item that is still on a shoot */}
+      <Modal
+        open={!!availableTarget}
+        title="Make equipment available?"
+        onClose={() => setAvailableTarget(null)}
+        width={440}
+      >
+        <div
+          style={{
+            display: 'flex', gap: 8, alignItems: 'flex-start', background: '#fff7ea',
+            border: '1px solid #f0d9a8', color: '#9a5b0b', borderRadius: 8,
+            padding: '10px 12px', fontSize: 12, marginBottom: 12,
+          }}
+        >
+          <AlertCircle size={15} style={{ flex: 'none', marginTop: 1 }} />
+          <span>
+            <strong>{availableTarget?.name}</strong> is still assigned
+            {availableTarget?.shoot ? <> to the shoot <strong>{availableTarget.shoot}</strong></> : ' to a shoot'}.
+          </span>
+        </div>
+        <p style={{ fontSize: 13, color: '#4a4240', margin: '0 0 4px' }}>
+          You can still make it available now. The shoot itself isn't changed, so do this only if the
+          gear is back or no longer needed there.
+        </p>
+        <div className="modal-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => setAvailableTarget(null)}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={confirmMakeAvailable} disabled={releasing}>
+            {releasing ? 'Updating...' : 'Make Available anyway'}
+          </button>
+        </div>
+      </Modal>
 
       {/* Team: popup listing the shoots a member is on */}
       <Modal

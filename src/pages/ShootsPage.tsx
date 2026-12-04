@@ -1,6 +1,6 @@
-import { ListFilter, Plus, Trash2 } from 'lucide-react'
+import { CalendarDays, ListFilter, Plus, Trash2, User, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { shootsApi } from '../api'
 import { useAuth, useCanWrite } from '../auth'
 import { AppLayout, Badge, EmptyState, FormField, Modal, PageHeader, Pagination, SearchFilter, ShootTypeSelect, statusTone, usePagination } from '../components'
@@ -38,8 +38,19 @@ function ShootModal({
   const [error, setError] = useState('')
 
   const create = async () => {
-    if (!name || !client || !date || !venue) {
-      setError('Please fill in Shoot Name, Client, Date and Venue.')
+    // Name only the fields that are actually empty, e.g. "Venue" or
+    // "Client and Venue" — not a fixed list of everything.
+    const missing = [
+      !name.trim() && 'Shoot Name',
+      !client.trim() && 'Client',
+      !date && 'Shoot Date',
+      !venue.trim() && 'Venue',
+    ].filter((f): f is string => !!f)
+    if (missing.length > 0) {
+      const list = missing.length === 1
+        ? missing[0]
+        : `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}`
+      setError(`Please fill in ${list}.`)
       return
     }
     setLoading(true)
@@ -66,7 +77,7 @@ function ShootModal({
           <input value={client} onChange={e => setClient(e.target.value)} placeholder="Client name" />
         </FormField>
         <FormField label="Shoot Type">
-          <ShootTypeSelect value={type} onChange={e => setType(e.target.value)} />
+          <ShootTypeSelect value={type} onChange={setType} />
         </FormField>
         <FormField label="Shoot Date">
           <input type="date" value={date} onChange={e => setDate(e.target.value)} />
@@ -93,6 +104,7 @@ export function ShootsPage() {
   const { user } = useAuth()
   const isSuperAdmin = user?.role === 'admin'
   const canWrite = useCanWrite()
+  const navigate = useNavigate()
 
   const [query, setQuery] = useState('')
   const [stage, setStage] = useState('All')
@@ -135,14 +147,14 @@ export function ShootsPage() {
         subtitle="Manage the complete photography production pipeline"
         action={
           canWrite ? (
-            <button type="button" className="btn btn-primary" onClick={() => setModal(true)}>
+            <button type="button" className="btn btn-primary ph-inline" onClick={() => setModal(true)}>
               <Plus size={16} /> New Shoot
             </button>
           ) : null
         }
       />
       <section className="card">
-        <div className="toolbar">
+        <div className="toolbar shoots-toolbar">
           <SearchFilter value={query} onChange={setQuery} placeholder="Search shoots, clients or venues..." />
           <select className="select" value={stage} onChange={e => setStage(e.target.value)}>
             <option>All</option>
@@ -156,7 +168,7 @@ export function ShootsPage() {
         {error && <p style={{ padding: 16, color: 'red', fontSize: 13 }}>{error}</p>}
         {!loading && !error && (
           <div className="table-wrap">
-            <table>
+            <table className="shoots-table">
               <thead>
                 <tr>
                   <th>Shoot</th><th>Client</th><th>Type</th><th>Date</th>
@@ -193,6 +205,47 @@ export function ShootsPage() {
                 ))}
               </tbody>
             </table>
+
+            {/* Phones: one card per shoot instead of the wide table (the table is
+                hidden by CSS at mobile widths). Same rows, same actions. */}
+            <div className="shoot-cards">
+              {pageItems.map(s => (
+                <div
+                  className="shoot-card shoot-card-link"
+                  key={s.id}
+                  role="link"
+                  tabIndex={0}
+                  onClick={() => navigate(`/shoots/${s.id}`)}
+                  onKeyDown={e => { if (e.key === 'Enter') navigate(`/shoots/${s.id}`) }}
+                >
+                  <span className="shoot-card-name">{s.name}</span>
+                  <div className="shoot-card-row">
+                    <span className="shoot-card-meta"><User size={13} /> {s.client || '—'}</span>
+                    {s.type && <Badge tone="brown">{s.type}</Badge>}
+                  </div>
+                  <div className="shoot-card-row shoot-card-bottom">
+                    <span className="shoot-card-meta"><CalendarDays size={13} /> {s.date || '—'}</span>
+                    <span className="shoot-card-sep" />
+                    <span className="shoot-card-meta"><Users size={13} /> {crewCount(s)} members</span>
+                    <span className="shoot-card-badges">
+                      <Badge tone={statusTone(s.currentStage)}>{s.currentStage}</Badge>
+                      <span className="shoot-card-status">{s.status}</span>
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          className="icon-btn delete-btn"
+                          title={`Delete ${s.name}`}
+                          onClick={e => { e.stopPropagation(); setDeleteTarget({ id: s.id, name: s.name }) }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
             <Pagination page={page} totalPages={totalPages} total={total} pageSize={pageSize} onPage={setPage} />
           </div>
         )}

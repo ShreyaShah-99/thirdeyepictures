@@ -164,6 +164,7 @@ export function useIsViewer(): boolean {
 }
 
 /**
+/**
  * Permission helper. 'admin' can do everything; 'team' can write but not
  * admin-only actions; 'viewer' is read-only.
  */

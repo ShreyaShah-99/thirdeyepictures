@@ -182,8 +182,7 @@ export function ShootDetails() {
         {isSuperAdmin && (
           <button
             type="button"
-            className="btn btn-danger"
-            style={{ marginLeft: 'auto' }}
+            className="btn btn-danger details-delete"
             onClick={() => setDeleteOpen(true)}
           >
             <Trash2 size={15} /> Delete Shoot
@@ -193,7 +192,7 @@ export function ShootDetails() {
 
       {/* Add-to-calendar actions (uses the scheduled date/time + venue). */}
       {gcalUrl && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+        <div className="cal-actions">
           <a
             className="btn btn-secondary"
             href={gcalUrl}

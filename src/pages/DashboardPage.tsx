@@ -8,6 +8,7 @@ import { activityApi, shootsApi } from '../api'
 import { useAuth } from '../auth'
 import { AppLayout, Badge, MiniStat, PageHeader, SectionTitle } from '../components'
 import { formatActivityIST } from '../data'
+import { useResources } from '../resources'
 import { Loader } from '../Spinner'
 import type { Activity, Shoot } from '../types'
 
@@ -26,9 +27,12 @@ function dateBox(raw?: string): { day: string; mon: string } {
 export function Dashboard() {
   const navigate = useNavigate()
   const { user } = useAuth()
+  const { members } = useResources()
   const [shoots, setShoots] = useState<Shoot[]>([])
   const [activities, setActivities] = useState<Activity[]>([])
   const [loading, setLoading] = useState(true)
+  // Which list the Shoots card shows: everything coming next, or just mine.
+  const [shootTab, setShootTab] = useState<'upcoming' | 'mine'>('upcoming')
 
   // First name for a friendly greeting, falling back to the full name.
   const firstName = (user?.name ?? '').trim().split(/\s+/)[0] || 'there'
@@ -58,16 +62,51 @@ export function Dashboard() {
     delivered: shoots.filter(isDelivered).length,
   }
 
-  // Delivered shoots are done — exclude them from the upcoming list, and sort
-  // by date (earliest first). Shoots with no/unparseable date sort to the end.
-  const dateValue = (raw?: string) => {
-    if (!raw) return Infinity
-    const t = new Date(raw).getTime()
-    return Number.isNaN(t) ? Infinity : t
+  // Start of today (local), so a shoot happening today still counts as upcoming.
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  // A shoot's date as a local-midnight Date, or null if missing/unparseable.
+  // ISO "2026-11-14" is read as a local date (not UTC) to avoid off-by-one days.
+  const shootDay = (raw?: string): Date | null => {
+    if (!raw) return null
+    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw)
+    const d = iso ? new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])) : new Date(raw)
+    if (Number.isNaN(d.getTime())) return null
+    d.setHours(0, 0, 0, 0)
+    return d
   }
+
+  // Upcoming = not delivered and dated today or later, soonest first. Shoots
+  // whose date has already passed are post-production, not "coming next".
   const upcomingShoots = shoots
-    .filter(s => !isDelivered(s))
-    .sort((a, b) => dateValue(a.date) - dateValue(b.date))
+    .filter(s => {
+      if (isDelivered(s)) return false
+      const d = shootDay(s.date)
+      return !!d && d >= today
+    })
+    .sort((a, b) => shootDay(a.date)!.getTime() - shootDay(b.date)!.getTime())
+
+  // My shoots = active shoots where I'm on the crew. The logged-in user is
+  // matched to their crew record by email. Upcoming ones come first (soonest
+  // first), then earlier ones (most recent first), then undated.
+  const me = members.find(m => !!m.email && m.email.toLowerCase() === (user?.email ?? '').toLowerCase())
+  const crewIdsOf = (s: Shoot): string[] =>
+    s.crewIds?.length
+      ? s.crewIds
+      : ((s.stageFormData?.['Crew Assign']?.crewAssignments as { crewId: string }[] | undefined) ?? []).map(c => c.crewId)
+  const rank = (s: Shoot): [number, number] => {
+    const d = shootDay(s.date)
+    if (!d) return [2, 0]
+    return d >= today ? [0, d.getTime()] : [1, -d.getTime()]
+  }
+  const myShoots = me
+    ? shoots
+        .filter(s => !isDelivered(s) && crewIdsOf(s).includes(me.id))
+        .sort((a, b) => { const [ra, ta] = rank(a); const [rb, tb] = rank(b); return ra - rb || ta - tb })
+    : []
+
+  const shownShoots = shootTab === 'mine' ? myShoots : upcomingShoots
 
   return (
     <AppLayout>
@@ -97,11 +136,31 @@ export function Dashboard() {
       <div className="dashboard-grid">
         <section className="card">
           <SectionTitle
-            title="Today's / Upcoming Shoots"
-            action={<Link to="/calendar" className="text-link">Calendar <ArrowUpRight size={14} /></Link>}
+            title={shootTab === 'mine' ? 'My Shoots' : "Today's / Upcoming Shoots"}
+            action={
+              shootTab === 'mine'
+                ? <Link to="/shoots" className="text-link">All shoots <ArrowUpRight size={14} /></Link>
+                : <Link to="/calendar" className="text-link">Calendar <ArrowUpRight size={14} /></Link>
+            }
           />
+          <div className="activity-filters" style={{ marginBottom: 8 }}>
+            <button
+              type="button"
+              className={`activity-chip ${shootTab === 'upcoming' ? 'active' : ''}`}
+              onClick={() => setShootTab('upcoming')}
+            >
+              Upcoming ({upcomingShoots.length})
+            </button>
+            <button
+              type="button"
+              className={`activity-chip ${shootTab === 'mine' ? 'active' : ''}`}
+              onClick={() => setShootTab('mine')}
+            >
+              My Shoots ({myShoots.length})
+            </button>
+          </div>
           <div className="compact-list">
-            {upcomingShoots.slice(0, 5).map(s => (
+            {shownShoots.slice(0, 5).map(s => (
               <button key={s.id} type="button" className="compact-row" onClick={() => navigate(`/shoots/${s.id}`)}>
                 <div className="date-box">
                   <strong>{dateBox(s.date).day}</strong>
@@ -114,8 +173,14 @@ export function Dashboard() {
                 <Badge tone="info">{s.currentStage}</Badge>
               </button>
             ))}
-            {upcomingShoots.length === 0 && !loading && (
-              <p style={{ color: '#888', fontSize: 13, padding: 8 }}>No upcoming shoots.</p>
+            {shownShoots.length === 0 && !loading && (
+              <p style={{ color: '#888', fontSize: 13, padding: 8 }}>
+                {shootTab === 'upcoming'
+                  ? 'No upcoming shoots.'
+                  : me
+                    ? 'No shoots assigned to you right now.'
+                    : "You're not on the crew list yet, so no shoots are assigned to you."}
+              </p>
             )}
           </div>
         </section>

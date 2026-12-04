@@ -2,7 +2,8 @@ import { CheckCircle2, Circle, ClipboardList, Clock, Pencil, Plus, Trash2, X } f
 import { useEffect, useState } from 'react'
 import { activityApi, tasksApi, type Task } from '../api'
 import { useAuth, useCanWrite } from '../auth'
-import { AppLayout, Badge, FormField, Modal, PageHeader, Pagination, SearchFilter, usePagination } from '../components'
+import { AppLayout, Badge, FormField, Modal, PageHeader, Pagination, SearchableSelect, SearchFilter, usePagination } from '../components'
+import { EDIT_TYPES } from '../data'
 import { useResources } from '../resources'
 
 type TaskStatus = 'Pending' | 'In Progress' | 'Completed'
@@ -19,6 +20,16 @@ const STATUS_TONE: Record<TaskStatus, 'neutral' | 'success' | 'warning' | 'dange
 
 const STATUS_CYCLE: Record<TaskStatus, TaskStatus> = {
   Pending: 'In Progress', 'In Progress': 'Completed', Completed: 'Pending',
+}
+
+/**
+ * Edit type of a task. Editing tasks saved from now on store it in `editType`;
+ * older ones only carry it in the title as "<Edit Type> — <Shoot name>".
+ */
+function editTypeOf(t: Task): string {
+  if (t.editType) return t.editType
+  const head = (t.title ?? '').split(' — ')[0].trim()
+  return EDIT_TYPES.includes(head) ? head : ''
 }
 
 // ─── Create Task Modal ────────────────────────────────────────────────────────
@@ -60,10 +71,13 @@ function CreateTaskModal({ open, onClose, onAdd }: {
           </select>
         </FormField>
         <FormField label="Assign To">
-          <select value={form.assignedTo} onChange={set('assignedTo')}>
-            <option value="">Select member</option>
-            {members.map(m => <option key={m.id} value={m.name}>{m.name} — {m.role}</option>)}
-          </select>
+          <SearchableSelect
+            value={form.assignedTo}
+            onChange={v => setForm(f => ({ ...f, assignedTo: v }))}
+            options={members.map(m => ({ value: m.name, label: `${m.name} — ${m.role}` }))}
+            placeholder="Select member"
+            searchPlaceholder="Search members..."
+          />
         </FormField>
         <FormField label="Priority">
           <select value={form.priority} onChange={set('priority')}>
@@ -133,10 +147,13 @@ function EditTaskModal({ task, onClose, onSave }: {
           </select>
         </FormField>
         <FormField label="Assign To">
-          <select value={form.assignedTo ?? ''} onChange={set('assignedTo')}>
-            <option value="">Select member</option>
-            {members.map(m => <option key={m.id} value={m.name}>{m.name} — {m.role}</option>)}
-          </select>
+          <SearchableSelect
+            value={form.assignedTo ?? ''}
+            onChange={v => setForm(f => ({ ...f, assignedTo: v }))}
+            options={members.map(m => ({ value: m.name, label: `${m.name} — ${m.role}` }))}
+            placeholder="Select member"
+            searchPlaceholder="Search members..."
+          />
         </FormField>
         <FormField label="Priority">
           <select value={form.priority ?? 'Normal'} onChange={set('priority')}>
@@ -173,6 +190,7 @@ export function TasksPage() {
   const [editTarget, setEditTarget] = useState<Task | null>(null)
   const [memberFilter, setMemberFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const [editTypeFilter, setEditTypeFilter] = useState('')
   const [search, setSearch]         = useState('')
 
   useEffect(() => {
@@ -189,7 +207,8 @@ export function TasksPage() {
     const matchSearch = !search ||
       (t.title ?? '').toLowerCase().includes(search.toLowerCase()) ||
       (t.assignedTo ?? '').toLowerCase().includes(search.toLowerCase())
-    return matchMember && matchStatus && matchSearch
+    const matchEditType = !editTypeFilter || editTypeOf(t) === editTypeFilter
+    return matchMember && matchStatus && matchSearch && matchEditType
   })
 
   // Summary stat cards (match the inventory pages).
@@ -228,8 +247,8 @@ export function TasksPage() {
     activityApi.log(`Task updated: ${updated.title ?? patch.title ?? ''}`).catch(() => {})
   }
 
-  const clearFilters = () => { setMemberFilter(''); setStatusFilter(''); setSearch('') }
-  const hasFilters = memberFilter || statusFilter || search
+  const clearFilters = () => { setMemberFilter(''); setStatusFilter(''); setEditTypeFilter(''); setSearch('') }
+  const hasFilters = memberFilter || statusFilter || editTypeFilter || search
 
   const { page, setPage, totalPages, pageItems, total, pageSize } = usePagination(filtered, 10)
 
@@ -248,7 +267,7 @@ export function TasksPage() {
       />
 
       {/* ── Filter bar ── */}
-      <div className="toolbar" style={{ marginBottom: 16 }}>
+      <div className="toolbar tasks-toolbar" style={{ marginBottom: 16 }}>
         <SearchFilter value={search} onChange={setSearch} placeholder="Search tasks..." />
 
         {/* Crew member dropdown filter */}
@@ -277,6 +296,18 @@ export function TasksPage() {
           )}
         </select>
 
+        {/* Edit type filter — same list and searchable dropdown as the shoot pipeline */}
+        <div style={{ width: 210 }}>
+          <SearchableSelect
+            value={editTypeFilter}
+            onChange={setEditTypeFilter}
+            options={EDIT_TYPES.map(x => ({ value: x, label: x }))}
+            placeholder="All Edit Types"
+            searchPlaceholder="Search edit types..."
+            triggerStyle={{ height: 44, fontSize: 12, borderRadius: 10 }}
+          />
+        </div>
+
         {/* Clear filters */}
         {hasFilters && (
           <button type="button" className="btn btn-secondary" onClick={clearFilters}>
@@ -286,7 +317,7 @@ export function TasksPage() {
       </div>
 
       {/* ── Summary stat cards ── */}
-      <div className="inv-stats">
+      <div className="inv-stats stats-one-line">
         {taskStats.map(s => (
           <div className="inv-stat" key={s.label}>
             <div className="inv-stat-icon" style={{ background: s.bg, color: s.tone }}>
@@ -308,7 +339,7 @@ export function TasksPage() {
 
         {!loading && (
           <div className="inv-table-wrap">
-            <table className="inv-table">
+            <table className="inv-table inv-table-team">
               <thead>
                 <tr>
                   <th>Title</th>
@@ -373,6 +404,77 @@ export function TasksPage() {
                 )}
               </tbody>
             </table>
+
+            {/* Phones: one card per task instead of the wide table (the table is
+                hidden by CSS at mobile widths). Same rows, same actions. */}
+            <div className="team-cards">
+              {pageItems.map(task => (
+                <div
+                  className={canWrite ? 'team-card team-card-link' : 'team-card'}
+                  key={task.id}
+                  role={canWrite ? 'button' : undefined}
+                  tabIndex={canWrite ? 0 : undefined}
+                  // Tapping anywhere on the card opens the task for editing.
+                  onClick={canWrite ? () => setEditTarget(task) : undefined}
+                  onKeyDown={canWrite ? e => { if (e.key === 'Enter') setEditTarget(task) } : undefined}
+                >
+                  <div className="team-card-top">
+                    <div className="team-card-who">
+                      <strong>{task.title}</strong>
+                      {task.description && <span>{task.description}</span>}
+                    </div>
+                    <Badge tone={PRIORITY_TONE[task.priority]}>{task.priority}</Badge>
+                  </div>
+                  <div className="team-card-bottom">
+                    <div className="team-card-stats">
+                      <div>
+                        <small>Assignee</small>
+                        <span>{task.assignedTo || '—'}</span>
+                      </div>
+                      <div>
+                        <small>Due</small>
+                        <span>{task.dueDate || '—'}</span>
+                      </div>
+                      <div>
+                        <small>Type</small>
+                        <span>{task.type || '—'}</span>
+                      </div>
+                    </div>
+                  </div>
+                  {/* Buttons keep their own action and don't also open the editor. */}
+                  <div className="res-card-actions" onClick={e => e.stopPropagation()}>
+                    {canWrite ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary res-card-btn res-card-status"
+                        title={`Mark ${STATUS_CYCLE[task.status]}`}
+                        onClick={() => cycleStatus(task.id)}
+                      >
+                        <Badge tone={STATUS_TONE[task.status]}>{task.status}</Badge>
+                      </button>
+                    ) : (
+                      <span className="res-card-status"><Badge tone={STATUS_TONE[task.status]}>{task.status}</Badge></span>
+                    )}
+                    {canWrite && (
+                      <button type="button" className="icon-btn" title="Edit task" onClick={() => setEditTarget(task)}>
+                        <Pencil size={14} />
+                      </button>
+                    )}
+                    {canWrite && isSuperAdmin && (
+                      <button type="button" className="icon-btn delete-btn" title="Delete task" onClick={() => deleteTask(task.id)}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {filtered.length === 0 && (
+                <p style={{ padding: '24px 0', textAlign: 'center', color: '#938b87', fontSize: 12, margin: 0 }}>
+                  {hasFilters ? 'No tasks match the filters.' : 'No tasks yet.'}
+                </p>
+              )}
+            </div>
+
             <Pagination page={page} totalPages={totalPages} total={total} pageSize={pageSize} onPage={setPage} />
           </div>
         )}

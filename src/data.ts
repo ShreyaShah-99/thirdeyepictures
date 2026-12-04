@@ -195,3 +195,9 @@ export const notifications: Notification[] = [
   { id: 'n3', title: 'SD Card returned', detail: 'SD-004', time: '1 hour ago', read: true },
   { id: 'n4', title: 'Data copy pending', detail: 'Cafe Campaign', time: '2 hours ago', read: false }
 ]
+
+/**
+ * Edit types for editing tasks. Shared by the shoot pipeline's Editing stage and
+ * the Tasks page's Edit Type filter so both always show the same list.
+ */
+export const EDIT_TYPES = ['Cinematic Highlight','Cinematic Film','Reel Vertical','Reel Horizontal','Traditional Video','Cinematic Teaser','Social Media Content','Commercial / Brand Film Editing','Motion Graphics Edit','Podcast Editing','Other / Custom Requirement','Photo Selection','Photo Editing','Album Designer','Upload','Upload Photo - Samaro','Upload Photo - Drive','Upload Video','Other']

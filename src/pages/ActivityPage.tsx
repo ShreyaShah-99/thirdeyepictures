@@ -1,8 +1,9 @@
-import { Search } from 'lucide-react'
+import { Download, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { activityApi } from '../api'
 import { AppLayout, PageHeader, Pagination, usePagination } from '../components'
 import { formatActivityIST } from '../data'
+import { downloadCsv, downloadXls, exportDateStamp } from '../exportData'
 import type { Activity } from '../types'
 
 // Activity has no stored category, so infer one from the text keywords. This
@@ -45,9 +46,42 @@ export function ActivityPage() {
 
   const { page, setPage, totalPages, pageItems, total, pageSize } = usePagination(filtered, 10)
 
+  // Export every activity that matches the current search + category (not just
+  // the 10 on this page). Times are shown in India time.
+  const EXPORT_HEADERS = ['Date & Time (IST)', 'User', 'Activity', 'Shoot', 'Category']
+  const exportRows = () =>
+    filtered.map(a => [formatActivityIST(a), a.user ?? '', a.text ?? '', a.shoot ?? '', categoryOf(a)])
+  const exportCsv = () => downloadCsv(`activity-${exportDateStamp()}.csv`, EXPORT_HEADERS, exportRows())
+  const exportXls = () => downloadXls(`activity-${exportDateStamp()}.xls`, EXPORT_HEADERS, exportRows(), 'Activity')
+
   return (
     <AppLayout>
-      <PageHeader title="Activity" subtitle="Complete production history" />
+      <PageHeader
+        title="Activity"
+        subtitle="Complete production history"
+        action={
+          <div className="export-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={exportCsv}
+              disabled={filtered.length === 0}
+              title={`Download ${filtered.length} matching activit${filtered.length === 1 ? 'y' : 'ies'} as CSV`}
+            >
+              <Download size={14} /> Export CSV
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={exportXls}
+              disabled={filtered.length === 0}
+              title={`Download ${filtered.length} matching activit${filtered.length === 1 ? 'y' : 'ies'} as Excel`}
+            >
+              <Download size={14} /> Export Excel
+            </button>
+          </div>
+        }
+      />
 
       {/* Full-width search box */}
       <div className="activity-searchbar">

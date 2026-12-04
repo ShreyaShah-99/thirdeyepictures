@@ -21,11 +21,12 @@ import {
     Users, X
 } from 'lucide-react'
 import React, { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { activityApi, crewApi, equipmentApi, hardDrivesApi, notificationsApi, sdCardsApi, shootsApi, tasksApi } from './api'
 import logoImg from './assets/Images/ThirdEye_Logo.png'
 import { useAuth } from './auth'
-import { SHOOT_TYPE_GROUPS, workflowStages } from './data'
+import { EDIT_TYPES, SHOOT_TYPE_GROUPS, workflowStages } from './data'
 import { useResources } from './resources'
 import type { Shoot, WorkflowStage } from './types'
 
@@ -132,6 +133,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
       <main className="main">
         <header className="topbar">
           <button className="mobile-menu icon-btn" onClick={() => setMobileOpen(true)}><Menu size={20}/></button>
+          {/* Mobile only (hidden by CSS on desktop): logo + workspace label next to the menu button. */}
+          <Link to="/" className="topbar-brand" onClick={() => setMobileOpen(false)}>
+            <img src={logoImg} alt="Third Eye Photography" className="topbar-logo" />
+          </Link>
           <div className="topbar-title">Production workspace</div>
           <div className="topbar-actions">
             {user?.accessLevel !== 'viewer' && (
@@ -216,23 +221,182 @@ export function FormField({ label, children }: { label: string; children: ReactN
   return <label className="field"><span>{label}</span>{children}</label>
 }
 
+export interface SelectOption { value: string; label: string; group?: string }
+
+/**
+ * Dropdown with a search box at the top of the list, for long option lists
+ * (shoot types, crew members, edit types...). Options can be grouped. A native
+ * <select> can't hold a search input, so this is a small custom control.
+ * Enter picks the first match, Escape closes, clicking outside closes.
+ */
+export function SearchableSelect({ value, onChange, options, placeholder = 'Select', searchPlaceholder = 'Search...', triggerStyle }: {
+  value: string
+  onChange: (value: string) => void
+  options: SelectOption[]
+  placeholder?: string
+  searchPlaceholder?: string
+  /** Optional overrides for the closed field, e.g. a taller one in a toolbar. */
+  triggerStyle?: React.CSSProperties
+}) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const btnRef = React.useRef<HTMLButtonElement>(null)
+  const panelRef = React.useRef<HTMLDivElement>(null)
+  // Screen position of the list. It is rendered in a portal on <body> so a
+  // parent with overflow (like a modal) can't clip it.
+  const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number; listMax: number } | null>(null)
+
+  const place = () => {
+    const el = btnRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const below = window.innerHeight - r.bottom - 12
+    const above = r.top - 12
+    // Not enough room under the field? Open upward if there's more room above.
+    const openUp = below < 240 && above > below
+    const avail = openUp ? above : below
+    const listMax = Math.max(120, Math.min(220, avail - 70)) // 70px = search box + padding
+    const width = Math.max(r.width, 220)
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8))
+    setPos(openUp
+      ? { left, width, bottom: window.innerHeight - r.top + 4, listMax }
+      : { left, width, top: r.bottom + 4, listMax })
+  }
+
+  // Position before paint, and keep it attached to the field on scroll/resize.
+  React.useLayoutEffect(() => {
+    if (!open) { setPos(null); return }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open])
+
+  // Close when the user clicks anywhere outside the field and its list.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (btnRef.current?.contains(t) || panelRef.current?.contains(t)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+
+  const needle = q.trim().toLowerCase()
+  const filtered = needle ? options.filter(o => o.label.toLowerCase().includes(needle)) : options
+  // Show the saved value even if it's no longer in the options list.
+  const display = options.find(o => o.value === value)?.label ?? value
+
+  const pick = (v: string) => { onChange(v); setOpen(false); setQ('') }
+
+  // Keep option order while grouping.
+  const groupNames: string[] = []
+  for (const o of filtered) {
+    const g = o.group ?? ''
+    if (!groupNames.includes(g)) groupNames.push(g)
+  }
+
+  const itemStyle = (active: boolean): React.CSSProperties => ({
+    display: 'block', width: '100%', textAlign: 'left', padding: '7px 10px', border: 0,
+    background: active ? '#f4eeec' : 'transparent', fontSize: 11, cursor: 'pointer', color: 'inherit',
+  })
+
+  return (
+    <div style={{ position: 'relative', width: '100%' }}>
+      <button
+        ref={btnRef}
+        className="ss-trigger"
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        style={{
+          width: '100%', height: 36, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          gap: 8, padding: '0 10px', border: '1px solid var(--border)', borderRadius: 7, background: '#fff',
+          fontSize: 11, textAlign: 'left', cursor: 'pointer', color: display ? 'inherit' : '#938b87',
+          ...triggerStyle,
+        }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{display || placeholder}</span>
+        <span aria-hidden style={{ fontSize: 10, color: '#8a8380' }}>▾</span>
+      </button>
+
+      {open && pos && createPortal(
+        <div
+          ref={panelRef}
+          style={{
+            position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom,
+            zIndex: 1000, // above the modal backdrop (100)
+            background: '#fff', border: '1px solid var(--border)', borderRadius: 8,
+            boxShadow: '0 10px 30px rgba(30,20,18,.15)',
+          }}
+        >
+          <div style={{ padding: 8, borderBottom: '1px solid var(--border)' }}>
+            <input
+              autoFocus
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape') setOpen(false)
+                if (e.key === 'Enter') { e.preventDefault(); if (filtered[0]) pick(filtered[0].value) }
+              }}
+              placeholder={searchPlaceholder}
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div style={{ maxHeight: pos.listMax, overflowY: 'auto', padding: '4px 0' }}>
+            {!needle && (
+              <button type="button" onClick={() => pick('')} style={{ ...itemStyle(value === ''), color: '#938b87' }}>
+                {placeholder}
+              </button>
+            )}
+            {groupNames.map(g => (
+              <div key={g || '_none'}>
+                {g && (
+                  <div style={{ padding: '6px 10px 2px', fontSize: 9, fontWeight: 700, color: '#8a8380', textTransform: 'uppercase', letterSpacing: '.04em' }}>
+                    {g}
+                  </div>
+                )}
+                {filtered.filter(o => (o.group ?? '') === g).map(o => (
+                  <button key={o.value} type="button" onClick={() => pick(o.value)} style={itemStyle(o.value === value)}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+            {filtered.length === 0 && (
+              <p style={{ fontSize: 12, color: '#938b87', padding: '8px 10px', margin: 0 }}>No matches for "{q}".</p>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  )
+}
+
 /**
  * Shared Shoot Type dropdown. Used by the Inquiry stage form and the
- * "Create New Shoot" modal so both present identical, grouped options.
+ * "Create New Shoot" modal so both present identical, grouped, searchable options.
  */
 export function ShootTypeSelect({ value, onChange }: {
   value: string
-  onChange: (e: React.ChangeEvent<HTMLSelectElement>) => void
+  onChange: (value: string) => void
 }) {
+  const options: SelectOption[] = SHOOT_TYPE_GROUPS.flatMap(g =>
+    g.options.map(o => ({ value: o, label: o, group: g.label }))
+  )
   return (
-    <select value={value} onChange={onChange}>
-      <option value="">Select type</option>
-      {SHOOT_TYPE_GROUPS.map(group => (
-        <optgroup key={group.label} label={group.label}>
-          {group.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-        </optgroup>
-      ))}
-    </select>
+    <SearchableSelect
+      value={value}
+      onChange={onChange}
+      options={options}
+      placeholder="Select type"
+      searchPlaceholder="Search shoot types..."
+    />
   )
 }
 
@@ -315,7 +479,7 @@ function InquiryForm({ existing, shoot, editing, onSubmit }: { existing?: Record
         <FormField label="Email"><input type="email" value={form.email} onChange={set('email')} placeholder="email@example.com" /></FormField>
         <FormField label="Phone"><input value={form.phone} onChange={set('phone')} placeholder="+91 00000 00000" /></FormField>
         <FormField label="Shoot Type">
-          <ShootTypeSelect value={form.eventType} onChange={set('eventType')} />
+          <ShootTypeSelect value={form.eventType} onChange={v => setForm(f => ({ ...f, eventType: v }))} />
         </FormField>
         <FormField label="Shoot Date *"><input type="date" value={form.eventDate} onChange={set('eventDate')} /></FormField>
         <FormField label="Shoot Time"><input type="time" value={form.eventTime} onChange={set('eventTime')} /></FormField>
@@ -331,6 +495,9 @@ function InquiryForm({ existing, shoot, editing, onSubmit }: { existing?: Record
 
 function ConfirmForm({ existing, editing, onSubmit }: { existing?: Record<string, unknown>; editing?: boolean; onSubmit: (d: Record<string, unknown>) => void }) {
   const [notes, setNotes] = useState((existing?.notes as string) ?? '')
+  // Editing brief captured at confirmation. It becomes an Editing task once the
+  // shoot is wrapped and its data has been copied (Data Copy stage completed).
+  const [editNote, setEditNote] = useState((existing?.editNote as string) ?? '')
 
   if (existing && !editing) {
     const confirmed = existing.confirmed as boolean | undefined
@@ -338,6 +505,7 @@ function ConfirmForm({ existing, editing, onSubmit }: { existing?: Record<string
     return (
       <div className="stage-form-view">
         <ViewField label="Notes" value={existing.notes as string} />
+        <ViewField label="Editing Task Note" value={existing.editNote as string} />
         <div style={{ marginTop: 8 }}>
           {cancelled
             ? <Badge tone="danger">Cancelled</Badge>
@@ -355,11 +523,19 @@ function ConfirmForm({ existing, editing, onSubmit }: { existing?: Record<string
       <FormField label="Notes">
         <textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Any confirmation details..." />
       </FormField>
+      <FormField label="Editing Task Note">
+        <textarea
+          rows={3}
+          value={editNote}
+          onChange={e => setEditNote(e.target.value)}
+          placeholder="What the editor should do — becomes an Editing task once Sorting is completed"
+        />
+      </FormField>
       <div className="modal-actions" style={{ marginTop: 8 }}>
-        <button type="button" className="btn btn-danger" onClick={() => onSubmit({ notes, status: 'cancelled', confirmed: false })}>
+        <button type="button" className="btn btn-danger" onClick={() => onSubmit({ notes, editNote, status: 'cancelled', confirmed: false })}>
           <X size={14}/> Cancel Shoot
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => onSubmit({ notes, confirmed: true, status: 'confirmed' })}>
+        <button type="button" className="btn btn-primary" onClick={() => onSubmit({ notes, editNote, confirmed: true, status: 'confirmed' })}>
           <Check size={14}/> Confirm Booking
         </button>
       </div>
@@ -464,6 +640,8 @@ function CrewAssignForm({ existing, shoot, editing, onSubmit }: { existing?: Rec
     : (existing?.crewIds as string[] ?? []).map(id => ({ crewId: id, role: 'Photographer' }))
 
   const [crewAssignments, setCrewAssignments] = useState<CrewEntry[]>(initCrew)
+  const [crewSearch, setCrewSearch] = useState('')
+  const cq = crewSearch.trim().toLowerCase()
   const [notes, setNotes] = useState((existing?.notes as string) ?? '')
 
   const toggleCrew = (id: string) => {
@@ -553,9 +731,18 @@ function CrewAssignForm({ existing, shoot, editing, onSubmit }: { existing?: Rec
   return (
     <div className="stage-form-input">
       <div style={{ marginBottom: 12 }}>
-        <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 8 }}>Select Crew Members</span>
+        <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 8 }}>
+          Select Crew Members
+          {crewAssignments.length > 0 && ` · ${crewAssignments.length} selected`}
+        </span>
+        <div style={{ marginBottom: 8 }}>
+          <SearchFilter value={crewSearch} onChange={setCrewSearch} placeholder="Search crew by name or role..." />
+        </div>
         <div className="crew-check-list">
-          {members.filter(m => m.availability !== 'On Leave' && m.name?.trim()).map(m => {
+          {members
+            .filter(m => m.availability !== 'On Leave' && m.name?.trim())
+            .filter(m => !cq || `${m.name} ${m.role}`.toLowerCase().includes(cq))
+            .map(m => {
             const assigned = crewAssignments.find(e => e.crewId === m.id)
             return (
               <label key={m.id} className="crew-check-item" style={{ alignItems: 'center' }}>
@@ -607,6 +794,8 @@ function EquipmentAssignForm({ existing, shoot, editing, onSubmit }: { existing?
   const [equipmentList, setEquipmentList] = useState<EquipmentEntry[]>(initList)
   const [notes, setNotes] = useState((existing?.notes as string) ?? '')
   const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const visibleEquipment = equipmentNames.filter(n => n.toLowerCase().includes(search.trim().toLowerCase()))
 
   const toggle = (eq: string) => {
     setEquipmentList(prev => {
@@ -643,6 +832,7 @@ function EquipmentAssignForm({ existing, shoot, editing, onSubmit }: { existing?
         status: 'Assigned',
         currentShootId: shoot?.id,
         currentShootName: shoot?.name,
+        manuallyReleased: false, // assigning to a shoot clears any manual "Make Available"
       } as any).catch((err: unknown) => console.error('Failed to set equipment Assigned:', err))
     })
 
@@ -693,14 +883,23 @@ function EquipmentAssignForm({ existing, shoot, editing, onSubmit }: { existing?
       <div style={{ marginBottom: 12 }}>
         <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 8 }}>
           Select equipment and assign to a crew member
+          {equipmentList.length > 0 && ` · ${equipmentList.length} selected`}
         </span>
+        <div style={{ marginBottom: 8 }}>
+          <SearchFilter value={search} onChange={setSearch} placeholder="Search equipment..." />
+        </div>
         <div className="crew-check-list">
           {equipmentNames.length === 0 && (
             <p style={{ fontSize: 12, color: '#938b87', padding: 8, margin: 0 }}>
               No equipment added yet. Add equipment in the Equipment section first.
             </p>
           )}
-          {equipmentNames.map(eq => {
+          {equipmentNames.length > 0 && visibleEquipment.length === 0 && (
+            <p style={{ fontSize: 12, color: '#938b87', padding: 8, margin: 0 }}>
+              No equipment matches "{search}".
+            </p>
+          )}
+          {visibleEquipment.map(eq => {
             const entry = equipmentList.find(e => e.equipment === eq)
             return (
               <label key={eq} className="crew-check-item" style={{ alignItems: 'center' }}>
@@ -776,6 +975,11 @@ function CardsAssignForm({ existing, shoot, editing, onSubmit }: { existing?: Re
   const [cardAssignments, setCardAssignments] = useState<CardEntry[]>(initCards)
   const [notes, setNotes] = useState((existing?.notes as string) ?? '')
   const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const q = search.trim().toLowerCase()
+  const visibleCards = sdCards
+    .filter(c => !['Damaged', 'Lost', 'Retired'].includes(c.status))
+    .filter(c => !q || `${c.number} ${c.brand} ${c.capacity}`.toLowerCase().includes(q))
 
   const toggleCard = (id: string) => {
     setCardAssignments(prev => {
@@ -875,14 +1079,25 @@ function CardsAssignForm({ existing, shoot, editing, onSubmit }: { existing?: Re
   return (
     <div className="stage-form-input">
       <div style={{ marginBottom: 12 }}>
-        <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 8 }}>Select SD Cards</span>
+        <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 8 }}>
+          Select SD Cards
+          {cardAssignments.length > 0 && ` · ${cardAssignments.length} selected`}
+        </span>
+        <div style={{ marginBottom: 8 }}>
+          <SearchFilter value={search} onChange={setSearch} placeholder="Search SD cards by number, brand or size..." />
+        </div>
         <div className="crew-check-list">
           {sdCards.length === 0 && (
             <p style={{ fontSize: 12, color: '#938b87', padding: 8, margin: 0 }}>
               No SD cards added yet. Add cards in the SD Cards section first.
             </p>
           )}
-          {sdCards.filter(c => !['Damaged', 'Lost', 'Retired'].includes(c.status)).map(c => {
+          {sdCards.length > 0 && visibleCards.length === 0 && (
+            <p style={{ fontSize: 12, color: '#938b87', padding: 8, margin: 0 }}>
+              No SD cards match "{search}".
+            </p>
+          )}
+          {visibleCards.map(c => {
             const entry = cardAssignments.find(e => e.cardId === c.id)
             return (
               <label key={c.id} className="crew-check-item" style={{ alignItems: 'center' }}>
@@ -1032,7 +1247,13 @@ function DataCopyForm({ existing, shoot, editing, onSubmit }: { existing?: Recor
 
   const [cardCopyStatus, setCardCopyStatus] = useState<CardCopyEntry[]>(assignedCards)
   const [driveId, setDriveId] = useState((existing?.driveId as string) ?? '')
+  // Usable drives for the searchable dropdown (search is inside the list). The
+  // currently chosen drive always stays listed, even if it's no longer usable.
+  const destinationDriveOptions: SelectOption[] = hardDrives
+    .filter(h => h.id === driveId || !['Damaged', 'Lost', 'Retired'].includes(h.status))
+    .map(h => ({ value: h.id, label: `${h.name} — ${h.brand} · ${h.capacity - h.used} TB free` }))
   const [folderPath, setFolderPath] = useState((existing?.folderPath as string) ?? '')
+  const [copiedBy, setCopiedBy] = useState((existing?.copiedBy as string) ?? '')
   const [notes, setNotes] = useState((existing?.notes as string) ?? '')
 
   const setCardStatus = (cardId: string, status: string) => {
@@ -1046,7 +1267,27 @@ function DataCopyForm({ existing, shoot, editing, onSubmit }: { existing?: Recor
   const submitDataCopy = async () => {
     const today = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-    // SD cards: free them AND append a history entry (dedup by shootId).
+    // A card can be on several shoots at once. Only free it when no OTHER shoot
+    // that hasn't finished Data Copy still needs it; otherwise keep it Assigned.
+    let heldElsewhere = new Set<string>()
+    try {
+      const allShoots = await shootsApi.list()
+      for (const sh of allShoots) {
+        if (shoot && sh.id === shoot.id) continue
+        if (sh.workflow?.['Data Copy']?.status === 'completed') continue
+        const assigns = sh.stageFormData?.['Cards Assign']?.cardAssignments as { cardId: string }[] | undefined
+        const ids = assigns?.length ? assigns.map(a => a.cardId) : (sh.sdCardIds ?? [])
+        ids.forEach(id => heldElsewhere.add(id))
+      }
+    } catch (err) {
+      console.error('Could not check other shoots before freeing SD cards:', err)
+      // If we can't confirm a card is unused elsewhere, don't free it.
+      heldElsewhere = new Set(cardCopyStatus.map(e => e.cardId))
+    }
+
+    // SD cards: append a history entry (dedup by shootId) and, when nothing else
+    // needs the card, make it Available. Borrowed/Damaged/Lost/Retired cards keep
+    // their status.
     await Promise.all(
       cardCopyStatus.map(e => {
         const card = sdCards.find(c => c.id === e.cardId)
@@ -1057,7 +1298,9 @@ function DataCopyForm({ existing, shoot, editing, onSubmit }: { existing?: Recor
           ...prevHistory,
           { shootId: shoot?.id ?? '', shootName: shoot?.name ?? '', date: today, member: memberName },
         ]
-        return sdCardsApi.update(e.cardId, { status: 'Available', history } as any)
+        const keepStatus = heldElsewhere.has(e.cardId) || ['Borrowed', 'Damaged', 'Lost', 'Retired'].includes(card?.status ?? '')
+        const patch = keepStatus ? { history } : { status: 'Available', history }
+        return sdCardsApi.update(e.cardId, patch as any)
           .catch((err: unknown) => console.error('Failed to update SD card after data copy:', err))
       })
     )
@@ -1081,7 +1324,10 @@ function DataCopyForm({ existing, shoot, editing, onSubmit }: { existing?: Recor
       }
     }
 
-    onSubmit({ cardCopyStatus, driveId, folderPath, notes })
+    // The Confirm "Editing Task Note" now becomes a task when Sorting completes
+    // (see SortingStageForm). Keep any id an earlier save left here so it's not lost.
+    const keepTaskId = existing?.editNoteTaskId as string | undefined
+    onSubmit({ cardCopyStatus, driveId, folderPath, copiedBy, notes, ...(keepTaskId ? { editNoteTaskId: keepTaskId } : {}) })
     refresh() // re-pull so the lists reflect the new statuses/history
   }
 
@@ -1111,6 +1357,7 @@ function DataCopyForm({ existing, shoot, editing, onSubmit }: { existing?: Recor
         <div className="form-grid">
           <ViewField label="Hard Drive" value={drive ? `${drive.name} — ${drive.brand}` : existing.driveId as string} />
           <ViewField label="Folder Path" value={existing.folderPath as string} />
+          <ViewField label="Copied By" value={existing.copiedBy as string} />
         </div>
         <div style={{ marginBottom: 10 }}>
           <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 6 }}>Card Copy Status</span>
@@ -1142,15 +1389,25 @@ function DataCopyForm({ existing, shoot, editing, onSubmit }: { existing?: Recor
       {/* Destination drive + folder path first */}
       <div className="form-grid">
         <FormField label="Destination Drive">
-          <select value={driveId} onChange={e => setDriveId(e.target.value)}>
-            <option value="">{hardDrives.length ? 'Select drive' : 'No hard drives added yet'}</option>
-            {hardDrives.filter(h => !['Damaged', 'Lost', 'Retired'].includes(h.status)).map(h =>
-              <option key={h.id} value={h.id}>{h.name} — {h.brand} · {h.capacity - h.used} TB free</option>
-            )}
-          </select>
+          <SearchableSelect
+            value={driveId}
+            onChange={setDriveId}
+            options={destinationDriveOptions}
+            placeholder={hardDrives.length ? 'Select drive' : 'No hard drives added yet'}
+            searchPlaceholder="Search drives..."
+          />
         </FormField>
         <FormField label="Folder Path">
           <input value={folderPath} onChange={e => setFolderPath(e.target.value)} placeholder="/2026/Month/Shoot" />
+        </FormField>
+        <FormField label="Copied By">
+          <SearchableSelect
+            value={copiedBy}
+            onChange={setCopiedBy}
+            options={members.map(m => ({ value: m.name, label: m.name }))}
+            placeholder="Select team member"
+            searchPlaceholder="Search members..."
+          />
         </FormField>
       </div>
 
@@ -1223,6 +1480,35 @@ function SortingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
   const updateRow = (type: string, key: keyof FileTypeRow, value: string | boolean) =>
     setRows(prev => prev.map(r => r.type === type ? { ...r, [key]: value } : r))
 
+  // Every From/To dropdown searches inside its own list (same control as shoot type).
+  const driveOptions: SelectOption[] = hardDrives.map(h => ({ value: h.id, label: h.name }))
+
+  // Sorting done: turn the Editing Task Note captured at Confirm into one Editing
+  // task. Created only once — its id is kept on this stage, and an id left by an
+  // older Data Copy save also counts, so a note never becomes two tasks.
+  const submitSorting = async () => {
+    let editNoteTaskId =
+      (existing?.editNoteTaskId as string | undefined) ??
+      (shoot?.stageFormData?.['Data Copy']?.editNoteTaskId as string | undefined)
+    const editNote = ((shoot?.stageFormData?.['Confirm']?.editNote as string | undefined) ?? '').trim()
+    if (editNote && !editNoteTaskId) {
+      try {
+        const created = await tasksApi.create({
+          title: `Editing — ${shoot?.name ?? 'Shoot'}`,
+          description: editNote,
+          type: 'Editing',
+          priority: 'Normal',
+          status: 'Pending',
+        })
+        editNoteTaskId = created.id
+        activityApi.log(`Editing task created from confirm note — ${shoot?.name ?? ''}`, shoot?.name, shoot?.id).catch(() => {})
+      } catch (err) {
+        console.error('Failed to create editing task from confirm note:', err)
+      }
+    }
+    onSubmit({ assignedTo, deadline, fileTypeRows: rows, notes, ...(editNoteTaskId ? { editNoteTaskId } : {}) })
+  }
+
   if (existing && !editing) {
     const fileRows = (existing.fileTypeRows as FileTypeRow[]) ?? []
     return (
@@ -1283,28 +1569,28 @@ function SortingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
               <span className="sorting-type-label">{r.type}</span>
 
               {/* From drive */}
-              <select
-                value={r.sourceDriveId}
-                onChange={e => updateRow(r.type, 'sourceDriveId', e.target.value)}
-                className="sorting-drive-select"
-              >
-                <option value="">From drive</option>
-                {hardDrives.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
-              </select>
+              <div className="sorting-drive-select">
+                <SearchableSelect
+                  value={r.sourceDriveId}
+                  onChange={v => updateRow(r.type, 'sourceDriveId', v)}
+                  options={driveOptions}
+                  placeholder="From drive"
+                  searchPlaceholder="Search drives..."
+                />
+              </div>
 
               <span style={{ fontSize: 11, color: '#aaa', flexShrink: 0 }}>→</span>
 
               {/* To drive */}
-              <select
-                value={r.copyToDriveId}
-                onChange={e => updateRow(r.type, 'copyToDriveId', e.target.value)}
-                className="sorting-drive-select"
-              >
-                <option value="">To drive</option>
-                {hardDrives.map(h =>
-                  <option key={h.id} value={h.id}>{h.name}</option>
-                )}
-              </select>
+              <div className="sorting-drive-select">
+                <SearchableSelect
+                  value={r.copyToDriveId}
+                  onChange={v => updateRow(r.type, 'copyToDriveId', v)}
+                  options={driveOptions}
+                  placeholder="To drive"
+                  searchPlaceholder="Search drives..."
+                />
+              </div>
 
               {/* Done checkbox */}
               <label className="sorting-done-check">
@@ -1324,7 +1610,7 @@ function SortingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
         <textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Sorting instructions..." />
       </FormField>
       <div className="modal-actions" style={{ marginTop: 8 }}>
-        <button type="button" className="btn btn-primary" onClick={() => onSubmit({ assignedTo, deadline, fileTypeRows: rows, notes })}>
+        <button type="button" className="btn btn-primary" onClick={submitSorting}>
           <Check size={14}/> Create Sorting Task
         </button>
       </div>
@@ -1348,7 +1634,8 @@ function EditingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Omit<EditTask, 'id'>>({ assignedTo: '', editType: '', notes: '' })
 
-  const EDIT_TYPES = ['Cinematic Highlight','Cinematic Film','Reel Vertical','Reel Horizontal','Traditional Video','Cinematic Teaser','Social Media Content','Commercial / Brand Film Editing','Motion Graphics Edit','Podcast Editing','Other / Custom Requirement','Photo Selection','Photo Editing','Album Designer','Other']
+  const editTypeOptions: SelectOption[] = EDIT_TYPES.map(x => ({ value: x, label: x }))
+  const memberOptions: SelectOption[] = members.map(m => ({ value: m.name, label: `${m.name} — ${m.role}` }))
 
   const addTask = () => {
     if (!newTask.assignedTo || !newTask.editType) {
@@ -1389,6 +1676,7 @@ function EditingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
         tasks.map(async t => {
           const payload = {
             title: `${t.editType}${shoot ? ` — ${shoot.name}` : ''}`,
+            editType: t.editType, // saved on its own so the Tasks page can filter by it
             description: t.notes,
             assignedTo: t.assignedTo,
           }
@@ -1417,10 +1705,24 @@ function EditingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
     }
   }
 
+  // Editing brief written at Confirm — shown here once Sorting is done, so the
+  // editor sees it at the top of this stage.
+  const confirmEditNote = ((shoot?.stageFormData?.['Confirm']?.editNote as string | undefined) ?? '').trim()
+  const sortingDone = shoot?.workflow?.['Sorting']?.status === 'completed'
+  const editNoteBox = confirmEditNote && sortingDone ? (
+    <div style={{ background: '#fbf6ee', border: '1px solid #ecdcc4', borderRadius: 8, padding: '8px 10px', marginBottom: 10 }}>
+      <span style={{ display: 'block', fontSize: 10, fontWeight: 700, color: '#8a5a1f', marginBottom: 3 }}>
+        Editing note (from Confirm)
+      </span>
+      <div style={{ fontSize: 12, color: '#3e3735', whiteSpace: 'pre-wrap' }}>{confirmEditNote}</div>
+    </div>
+  ) : null
+
   if (existing && !editing && (existing.editingTasks as EditTask[] | undefined)?.length) {
     const taskList = existing.editingTasks as EditTask[]
     return (
       <div className="stage-form-view">
+        {editNoteBox}
         <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 6 }}>Editing Tasks</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {taskList.map(t => (
@@ -1437,6 +1739,7 @@ function EditingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
 
   return (
     <div className="stage-form-input">
+      {editNoteBox}
       {/* Existing tasks list */}
       {tasks.length > 0 && (
         <div style={{ marginBottom: 12 }}>
@@ -1448,16 +1751,22 @@ function EditingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
                 <div key={t.id} style={{ background: '#fff', borderRadius: 6, padding: 10, border: '1px solid #d4cbc6' }}>
                   <div className="form-grid">
                     <FormField label="Assign To">
-                      <select value={draft.assignedTo} onChange={e => setDraft(d => ({ ...d, assignedTo: e.target.value }))}>
-                        <option value="">Select member</option>
-                        {members.map(m => <option key={m.id} value={m.name}>{m.name} — {m.role}</option>)}
-                      </select>
+                      <SearchableSelect
+                        value={draft.assignedTo}
+                        onChange={v => setDraft(d => ({ ...d, assignedTo: v }))}
+                        options={memberOptions}
+                        placeholder="Select member"
+                        searchPlaceholder="Search members..."
+                      />
                     </FormField>
                     <FormField label="Edit Type">
-                      <select value={draft.editType} onChange={e => setDraft(d => ({ ...d, editType: e.target.value }))}>
-                        <option value="">Select type</option>
-                        {EDIT_TYPES.map(x => <option key={x}>{x}</option>)}
-                      </select>
+                      <SearchableSelect
+                        value={draft.editType}
+                        onChange={v => setDraft(d => ({ ...d, editType: v }))}
+                        options={editTypeOptions}
+                        placeholder="Select type"
+                        searchPlaceholder="Search edit types..."
+                      />
                     </FormField>
                   </div>
                   <FormField label="Notes">
@@ -1494,16 +1803,22 @@ function EditingStageForm({ existing, shoot, editing, onSubmit }: { existing?: R
         <span style={{ fontSize: 10, fontWeight: 600, color: '#625b58', display: 'block', marginBottom: 8 }}>Add Editing Task</span>
         <div className="form-grid">
           <FormField label="Assign To">
-            <select value={newTask.assignedTo} onChange={e => setNewTask(f => ({ ...f, assignedTo: e.target.value }))}>
-              <option value="">Select member</option>
-              {members.map(m => <option key={m.id} value={m.name}>{m.name} — {m.role}</option>)}
-            </select>
+            <SearchableSelect
+              value={newTask.assignedTo}
+              onChange={v => setNewTask(f => ({ ...f, assignedTo: v }))}
+              options={memberOptions}
+              placeholder="Select member"
+              searchPlaceholder="Search members..."
+            />
           </FormField>
           <FormField label="Edit Type">
-            <select value={newTask.editType} onChange={e => setNewTask(f => ({ ...f, editType: e.target.value }))}>
-              <option value="">Select type</option>
-              {['Cinematic Highlight','Cinematic Film','Reel Vertical','Reel Horizontal','Traditional Video','Cinematic Teaser','Social Media Content','Commercial / Brand Film Editing','Motion Graphics Edit','Podcast Editing','Other / Custom Requirement','Photo Selection','Photo Editing','Album Designer','Other'].map(x => <option key={x}>{x}</option>)}
-            </select>
+            <SearchableSelect
+              value={newTask.editType}
+              onChange={v => setNewTask(f => ({ ...f, editType: v }))}
+              options={editTypeOptions}
+              placeholder="Select type"
+              searchPlaceholder="Search edit types..."
+            />
           </FormField>
         </div>
         <FormField label="Notes">
@@ -1615,10 +1930,13 @@ function DeliveredStageForm({ existing, shoot, editing, onSubmit }: { existing?:
           </select>
         </FormField>
         <FormField label="Delivered By">
-          <select value={form.deliveredBy} onChange={set('deliveredBy')}>
-            <option value="">Select member</option>
-            {members.map(m=><option key={m.id} value={m.name}>{m.name}</option>)}
-          </select>
+          <SearchableSelect
+            value={form.deliveredBy}
+            onChange={v => setForm(f => ({ ...f, deliveredBy: v }))}
+            options={members.map(m => ({ value: m.name, label: m.name }))}
+            placeholder="Select member"
+            searchPlaceholder="Search members..."
+          />
         </FormField>
         <FormField label="Delivery Link"><input value={form.deliveryLink} onChange={set('deliveryLink')} placeholder="https://..." /></FormField>
       </div>
@@ -1670,6 +1988,20 @@ function StageForm({ stage, existing, shoot, editing = false, onSubmit }: {
 
 // ─── Workflow Timeline ────────────────────────────────────────────────────────
 
+/** True while the viewport matches a CSS media query; updates on resize/rotate. */
+function useMediaQuery(query: string): boolean {
+  const get = () => typeof window !== 'undefined' && window.matchMedia(query).matches
+  const [matches, setMatches] = useState(get)
+  useEffect(() => {
+    const mql = window.matchMedia(query)
+    const onChange = () => setMatches(mql.matches)
+    onChange()
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [query])
+  return matches
+}
+
 export function WorkflowTimeline({ shoot, onStage, onStageFormSubmit, readOnly = false }: {
   shoot: Shoot
   onStage: (stage: WorkflowStage) => void
@@ -1682,6 +2014,9 @@ export function WorkflowTimeline({ shoot, onStage, onStageFormSubmit, readOnly =
   // Blocking message shown when a stage can't be submitted yet (e.g. shoot day
   // reached before the scheduled date).
   const [blockMsg, setBlockMsg] = useState('')
+  // Phones and small tablets get a vertical accordion; wider screens keep the
+  // horizontal timeline. Only ONE layout renders, so each stage form exists once.
+  const isCompact = useMediaQuery('(max-width: 900px)')
 
   // The scheduled shoot date (Schedule stage, falling back to Inquiry / the
   // shoot's top-level date). Returns a Date at local midnight, or null.
@@ -1748,6 +2083,150 @@ export function WorkflowTimeline({ shoot, onStage, onStageFormSubmit, readOnly =
     }
   }
 
+  // Body of a stage's form panel. Shared by the desktop panel and the mobile
+  // accordion, so each stage's form, validation and save logic exist only once.
+  // `compact` = inside the accordion (no stage eyebrow; Cancel/Close at the bottom).
+  const renderPanel = (stage: WorkflowStage, compact = false) => {
+    const hasData = !!shoot.stageFormData?.[stage]
+    const isEditing = editingStage === stage
+    return (
+      <div className={compact ? 'wf-acc-form' : 'stage-form-panel'}>
+        <div className="stage-form-header">
+          <div>
+            {!compact && <span className="eyebrow">{stage}</span>}
+            <h4>
+              {isEditing
+                ? 'Edit stage details'
+                : hasData
+                ? 'Stage details (submitted)'
+                : shoot.workflow[stage].status === 'completed'
+                ? 'Stage completed — view details'
+                : 'Fill in stage details'
+              }
+            </h4>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {hasData && !isEditing && (
+              <span className="submitted-badge"><Check size={11}/> Submitted</span>
+            )}
+            {/* Allow editing a submitted stage (unless read-only). */}
+            {hasData && !readOnly && onStageFormSubmit && (
+              isEditing ? (
+                // In the accordion, Cancel sits at the bottom of the form instead.
+                !compact && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingStage(null)}>
+                    <X size={13}/> Cancel
+                  </button>
+                )
+              ) : (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingStage(stage)}>
+                  <Pencil size={13}/> Edit
+                </button>
+              )
+            )}
+          </div>
+        </div>
+        {readOnly && !hasData ? (
+          <p style={{ fontSize: 12, color: '#938b87', margin: 0 }}>
+            You have read-only access. An admin needs to add you to a team before you can edit stages.
+          </p>
+        ) : (
+          <>
+            <StageForm
+              // Remount the form whenever the stage, edit-mode, or saved data
+              // changes so each field's local state is re-seeded from `existing`.
+              // Without this React reuses the instance and shows stale values.
+              key={`${stage}-${isEditing ? 'edit' : 'view'}-${shoot.updatedAt ?? ''}-${dataVersion(shoot.stageFormData?.[stage])}`}
+              stage={stage}
+              existing={shoot.stageFormData?.[stage]}
+              shoot={shoot}
+              editing={isEditing}
+              onSubmit={(data) => handleSubmit(stage, data)}
+            />
+            {blockMsg && (
+              <p style={{ color: 'crimson', fontSize: 12, margin: '8px 0 0' }}>{blockMsg}</p>
+            )}
+            {compact && (
+              <div className="wf-acc-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => { if (isEditing) setEditingStage(null); else setSelected(null) }}
+                >
+                  {hasData && !isEditing ? 'Close' : 'Cancel'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+
+  // Accordion: when a stage opens (e.g. auto-advancing after a save), bring its
+  // header into view if it isn't already near the top of the screen.
+  useEffect(() => {
+    if (!isCompact || !selected) return
+    const raf = window.requestAnimationFrame(() => {
+      const el = document.getElementById(`wf-acc-${selected.replace(/\s+/g, '-')}`)
+      if (!el) return
+      const top = el.getBoundingClientRect().top
+      if (top < 60 || top > window.innerHeight * 0.5) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [selected, isCompact])
+
+  // Mobile / small tablet: vertical single-open accordion timeline.
+  if (isCompact) {
+    return (
+      <section className="card workflow-card wf-acc">
+        <div className="card-title">
+          <div><h3>Workflow Timeline</h3><p>Track every stage of this production</p></div>
+        </div>
+        <div className="wf-acc-list">
+          {workflowStages.map((stage, i) => {
+            const item = shoot.workflow[stage]
+            const done = item.status === 'completed'
+            const current = item.status === 'current'
+            const locked = item.status === 'locked'
+            const open = selected === stage && !locked
+            const domId = `wf-acc-${stage.replace(/\s+/g, '-')}`
+            return (
+              <div
+                key={stage}
+                id={domId}
+                className={cx('wf-acc-item', done && 'done', current && 'current', locked && 'locked', open && 'open')}
+                title={locked ? 'Complete previous stage first' : undefined}
+              >
+                <span className="wf-acc-dot">
+                  {done ? <Check size={13} /> : current ? <span className="current-dot" /> : locked ? <Lock size={11} /> : i + 1}
+                </span>
+                <div className="wf-acc-body">
+                  <button
+                    type="button"
+                    className="wf-acc-head"
+                    onClick={() => handleClick(stage)}
+                    disabled={locked}
+                    aria-expanded={open}
+                    aria-controls={`${domId}-panel`}
+                  >
+                    <span>{stage}</span>
+                    <span className="wf-acc-chevron" aria-hidden>▾</span>
+                  </button>
+                  {open && (
+                    <div id={`${domId}-panel`} className="wf-acc-panel">
+                      {renderPanel(stage, true)}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+    )
+  }
+
   // Determine which stages are "highlighted" = completed or current
   const currentIndex = workflowStages.indexOf(shoot.currentStage)
 
@@ -1791,68 +2270,7 @@ export function WorkflowTimeline({ shoot, onStage, onStageFormSubmit, readOnly =
         </div>
       </div>
 
-      {selected && shoot.workflow[selected].status !== 'locked' && (() => {
-        const hasData = !!shoot.stageFormData?.[selected]
-        const isEditing = editingStage === selected
-        return (
-        <div className="stage-form-panel">
-          <div className="stage-form-header">
-            <div>
-              <span className="eyebrow">{selected}</span>
-              <h4>
-                {isEditing
-                  ? 'Edit stage details'
-                  : hasData
-                  ? 'Stage details (submitted)'
-                  : shoot.workflow[selected].status === 'completed'
-                  ? 'Stage completed — view details'
-                  : 'Fill in stage details'
-                }
-              </h4>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {hasData && !isEditing && (
-                <span className="submitted-badge"><Check size={11}/> Submitted</span>
-              )}
-              {/* Allow editing a submitted stage (unless read-only). */}
-              {hasData && !readOnly && onStageFormSubmit && (
-                isEditing ? (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingStage(null)}>
-                    <X size={13}/> Cancel
-                  </button>
-                ) : (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingStage(selected)}>
-                    <Pencil size={13}/> Edit
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-          {readOnly && !hasData ? (
-            <p style={{ fontSize: 12, color: '#938b87', margin: 0 }}>
-              You have read-only access. An admin needs to add you to a team before you can edit stages.
-            </p>
-          ) : (
-            <>
-              <StageForm
-                // Remount the form whenever the stage, edit-mode, or saved data
-                // changes so each field's local state is re-seeded from `existing`.
-                // Without this React reuses the instance and shows stale values.
-                key={`${selected}-${isEditing ? 'edit' : 'view'}-${shoot.updatedAt ?? ''}-${dataVersion(shoot.stageFormData?.[selected])}`}
-                stage={selected}
-                existing={shoot.stageFormData?.[selected]}
-                shoot={shoot}
-                editing={isEditing}
-                onSubmit={(data) => handleSubmit(selected, data)}
-              />
-              {blockMsg && (
-                <p style={{ color: 'crimson', fontSize: 12, margin: '8px 0 0' }}>{blockMsg}</p>
-              )}
-            </>
-          )}
-        </div>
-        )
-      })()}
+      {selected && shoot.workflow[selected].status !== 'locked' && renderPanel(selected)}
     </section>
   )
 }
